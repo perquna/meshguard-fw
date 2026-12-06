@@ -8,8 +8,8 @@ und
 
 ## Packet-Filter
 
-`filter ...` (nur Repeater). Standardmäßig **aus**. Direkt geroutete Pakete und
-ACL-Kontaktpakete werden übersprungen. Der Zustand wird in `/filter_prefs` gespeichert.
+`filter ...` (nur Repeater). Standardmäßig **aus**. Direkt geroutete Pakete werden übersprungen (außer mit `filter flow direct on`) und
+ACL-Kontaktpakete sind ausgenommen. Der Zustand wird in `/filter_prefs` gespeichert.
 
 - `filter`: Status und Summen je Grund
 - `filter help`
@@ -42,7 +42,12 @@ ACL-Kontaktpakete werden übersprungen. Der Zustand wird in `/filter_prefs` gesp
 - `filter snr <dB>|off` (-30 bis 20; Floods, die schwächer empfangen werden, nicht weiterleiten)
 - `filter age <Minuten>|off` (1-10080; verwirft Gruppennachrichten auf Public und beobachteten
   Kanälen, die älter sind, nach der Uhr des Repeaters; inaktiv, solange die Uhr nicht gestellt ist)
-- `filter stats <topic>` mit topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
+- `filter flow` (Status) / `filter flow on|off` / `filter flow clear`: Token-Buckets pro Flow vor dem
+  Limit pro Typ, damit ein einzelner Flooder das gemeinsame Budget nicht aufbraucht
+- `filter flow direct on|off` (auch direkt geroutete Pakete begrenzen, z. B. Polling über eine gelernte Route)
+- `filter flow <req|conv|group|anon> <burst> <secs>` (Burst 0-255, `0` = Klasse aus; Sekunden 1-3600;
+  Standard req 3/60, conv 6/20, group 10/12, anon 4/150; Flows mit Maschinen-Timing füllen halb so schnell nach)
+- `filter stats <topic>` mit topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
   (`air` = geschätzte eingesparte Sendezeit)
 
 ### Pakettypen

@@ -7,8 +7,8 @@ and
 
 ## Packet filter
 
-`filter ...` (repeater only). **Off** by default. Direct-routed packets and ACL-contact
-packets bypass it. State is persisted to `/filter_prefs`.
+`filter ...` (repeater only). **Off** by default. Direct-routed packets bypass it (except `filter flow direct on`) and ACL-contact
+packets are exempt. State is persisted to `/filter_prefs`.
 
 - `filter`: status and per-reason totals
 - `filter help`
@@ -40,7 +40,12 @@ packets bypass it. State is persisted to `/filter_prefs`.
 - `filter snr <dB>|off` (-30 to 20; do not relay floods heard below this SNR)
 - `filter age <minutes>|off` (1-10080; drop group texts on Public and watched channels older than
   this, by the repeater's clock; inactive while the clock is not set)
-- `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
+- `filter flow` (status) / `filter flow on|off` / `filter flow clear`: per-flow token buckets ahead of the
+  per-type rate limit, so one flooder cannot use up the shared budget
+- `filter flow direct on|off` (also limit direct-routed packets, e.g. polling over a learned route)
+- `filter flow <req|conv|group|anon> <burst> <secs>` (burst 0-255, `0` = class off; secs 1-3600;
+  defaults req 3/60, conv 6/20, group 10/12, anon 4/150; machine-timed flows refill at half the rate)
+- `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
   (`air` = estimated airtime saved)
 
 ### Packet types
