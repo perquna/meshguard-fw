@@ -88,6 +88,8 @@ struct FilterPrefs {
                                            FLOW_DEFAULT_BURST[2], FLOW_DEFAULT_BURST[3] };
   uint16_t flow_secs[FLOW_CLASS_COUNT] = { FLOW_DEFAULT_SECS[0], FLOW_DEFAULT_SECS[1],
                                            FLOW_DEFAULT_SECS[2], FLOW_DEFAULT_SECS[3] };
+  // Burst multiplier for the access list (saved, non-guest contacts), 1-16.
+  uint8_t flow_acl = FLOW_TRUST_DEFAULT;
 };
 
 class Filter {
@@ -113,11 +115,15 @@ class Filter {
   // Checks the packet's own flow bucket (when `filter flow on`) and counts a
   // refusal; true when the packet is over its flow's rate.
   bool overFlowLimit(const mesh::Packet *packet);
+  // Fills `keys` with the public keys of the saved, non-guest access-list
+  // contacts (the senders the flow limiter trusts); returns how many.
+  int trustedKeys(const uint8_t **keys, int max);
 
   // Push the per-flow settings from _prefs into the limiter. Like
   // initLimiters(), every path that replaces the prefs must end here.
   void initFlow() {
     for (uint8_t i = 0; i < FLOW_CLASS_COUNT; ++i) _flow.configure(i, _prefs.flow_burst[i], _prefs.flow_secs[i]);
+    _flow.setTrust(_prefs.flow_acl);
   }
 
   void handleFlowCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);

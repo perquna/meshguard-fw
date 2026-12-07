@@ -10,7 +10,7 @@ static const char FILTER_HELP[] =
 static const char FILTER_STATS_HELP[] =
     "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | flow ]";
 static const char FILTER_FLOW_HELP[] =
-    "> filter flow [ on | off | clear | direct <on|off> | <req|conv|group|anon> <burst 0-255> <secs 1-3600> ]";
+    "> filter flow [ on | off | clear | direct <on|off> | acl <1-16> | <req|conv|group|anon> <burst 0-255> <secs 1-3600> ]";
 static const char FILTER_PATH_HELP[] =
     "> filter path [ list | add | remove ] <hex prefix, 2-8 digits>";
 static const char FILTER_RULE_HELP[] =
@@ -63,8 +63,13 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     return true;
   }
 
-  // priority
-  if (hasPriority(packet)) return true;
+  // priority: the access list skips the checks below, but not the flow
+  // limiter, which gives it a wider burst instead of a free pass (its 1-byte
+  // match is easy to copy)
+  if (hasPriority(packet)) {
+    if (overFlowLimit(packet)) return drop(packet);
+    return true;
+  }
 
   uint8_t type = packet->getPayloadType();
 
@@ -255,6 +260,21 @@ void Filter::handleFlowCommand(FILESYSTEM* fs, const char** parts, int n, char* 
   } else if (n == 3 && strcmp(arg, "clear") == 0) {
     _flow.clear();
     strcpy(reply, "> Filter: flow table cleared");
+  } else if (strcmp(arg, "acl") == 0 && (n == 3 || n == 4)) {
+    if (n == 3) {
+      snprintf(reply, FILTER_REPLY_SIZE, "> Filter: flow acl x%u, trusted drops %lu", (unsigned)_prefs.flow_acl,
+               (unsigned long)_cnt.flow_trusted);
+    } else {
+      long mult = cliNumber(parts[3]);
+      if (mult < 1 || mult > FLOW_TRUST_MAX) {
+        strcpy(reply, "> Filter: error <mult> range is 1-16");
+      } else {
+        _prefs.flow_acl = (uint8_t)mult;
+        _flow.setTrust(_prefs.flow_acl);
+        save(fs);
+        strcpy(reply, "> Filter: OK");
+      }
+    }
   } else if (strcmp(arg, "direct") == 0) {
     if (n == 4 && strcmp(parts[3], "on") == 0) {
       _prefs.flow_direct = true;
@@ -288,16 +308,31 @@ void Filter::handleFlowCommand(FILESYSTEM* fs, const char** parts, int n, char* 
       strcpy(reply, "> Filter: OK");
     }
   } else {
-    strcpy(reply, "> Filter: syntax error 'filter flow [ on | off | clear | direct <on|off> | <class> <burst> <secs> ]'");
+    strcpy(reply, "> Filter: syntax error 'filter flow [ on | off | clear | direct <on|off> | acl <1-16> | <class> <burst> <secs> ]'");
   }
 }
 
 bool Filter::overFlowLimit(const mesh::Packet* packet) {
   if (!_prefs.flow_enabled) return false;
-  FlowResult r = _flow.check(packet, millis());
+  const uint8_t* keys[MAX_CLIENTS];
+  int n = trustedKeys(keys, MAX_CLIENTS);
+  bool trusted = n > 0 && FlowLimiter::isTrusted(packet, keys, n);
+  FlowResult r = _flow.check(packet, millis(), trusted);
   if (!r.tracked || r.allowed) return false;
-  FilterStat::recordFlow(_cnt, r.cls, packet->isRouteDirect(), r.machine);
+  FilterStat::recordFlow(_cnt, r.cls, packet->isRouteDirect(), r.machine, r.trusted);
   return true;
+}
+
+int Filter::trustedKeys(const uint8_t** keys, int max) {
+  int n = 0;
+  for (int i = 0; i < _acl->getNumClients() && n < max; i++) {
+    ClientInfo* c = _acl->getClientByIdx(i);
+    // guests and shared (guest/read-only password) logins are not on the list
+    // the owner keeps, so they get no more room than anyone else
+    if (c->shared_login || (c->permissions & PERM_ACL_ROLE_MASK) == PERM_ACL_GUEST) continue;
+    keys[n++] = c->id.pub_key;
+  }
+  return n;
 }
 
 // True if the MAC of a group packet checks out under `secret`, i.e. the packet
@@ -1161,11 +1196,15 @@ bool Filter::load(FILESYSTEM* fs) {
   if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, flow_secs), sizeof(_prefs.flow_secs))) {
     memcpy(_prefs.flow_secs, FLOW_DEFAULT_SECS, sizeof(_prefs.flow_secs));
   }
+  if (!FilterStat::fieldLoaded(got, offsetof(FilterPrefs, flow_acl), sizeof(_prefs.flow_acl))) {
+    _prefs.flow_acl = FLOW_TRUST_DEFAULT;
+  }
   _prefs.flow_enabled = constrain(_prefs.flow_enabled, 0, 1);
   _prefs.flow_direct = constrain(_prefs.flow_direct, 0, 1);
   for (uint8_t i = 0; i < FLOW_CLASS_COUNT; i++) {
     _prefs.flow_secs[i] = constrain(_prefs.flow_secs[i], 1, FLOW_MAX_SECS);
   }
+  _prefs.flow_acl = constrain(_prefs.flow_acl, 1, FLOW_TRUST_MAX);
   initFlow();
 
   _prefs.filter_enabled = constrain(_prefs.filter_enabled, 0, 1);

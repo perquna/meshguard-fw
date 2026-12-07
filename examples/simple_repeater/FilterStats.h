@@ -81,6 +81,7 @@ struct Counters {
   uint32_t flow[FILTER_FLOW_CLASS_COUNT] = {};           // drops by the per-flow limiter, per class
   uint32_t flow_direct = 0;                              // of those, direct-routed
   uint32_t flow_machine = 0;                             // of those, from a flow timed like a machine
+  uint32_t flow_trusted = 0;                             // of those, to or from the access list
 
   void reset() { *this = Counters(); }
 };
@@ -132,10 +133,11 @@ namespace FilterStat {
     bump(c.advert);
   }
 
-  inline void recordFlow(Counters& c, uint8_t cls, bool direct, bool machine) {
+  inline void recordFlow(Counters& c, uint8_t cls, bool direct, bool machine, bool trusted = false) {
     if (cls < FILTER_FLOW_CLASS_COUNT) bump(c.flow[cls]);
     if (direct) bump(c.flow_direct);
     if (machine) bump(c.flow_machine);
+    if (trusted) bump(c.flow_trusted);
   }
 
   inline void recordPath(Counters& c, int slot) {

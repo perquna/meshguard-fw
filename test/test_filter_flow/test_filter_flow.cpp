@@ -86,6 +86,17 @@ protected:
     return ok;
   }
 
+  // Like forward(), with the irregular gaps of a person rather than a timer,
+  // so the machine-timing check stays out of the count.
+  int burst(const mesh::Packet& p, int n) {
+    int ok = 0;
+    for (int i = 0; i < n; i++) {
+      if (filter->allowPacketForward(&p)) ok++;
+      g_mock_millis += (i & 1) ? 250 : 100;
+    }
+    return ok;
+  }
+
   void reload() {
     filter.reset(new Filter(acl, clock));
     ASSERT_TRUE(filter->load(&fs));
@@ -303,6 +314,167 @@ TEST_F(FlowFilterTest, OutOfRangeStoredValuesAreClamped) {
   EXPECT_TRUE(contains(s, "flow on")) << s;
   EXPECT_TRUE(contains(s, "req 3/1s")) << s;
   EXPECT_TRUE(contains(s, "conv 6/3600s")) << s;
+}
+
+// ---- trusted senders: the repeater's access list ------------------------------
+
+namespace {
+
+// ClientACL keeps its table private and its loader needs the filesystem and
+// ed25519; a mirror of its layout lets the tests fill the table directly.
+struct AclMirror {
+  FILESYSTEM* fs;
+  ClientInfo clients[MAX_CLIENTS];
+  int num_clients;
+};
+static_assert(sizeof(AclMirror) == sizeof(ClientACL), "ClientACL layout changed: update AclMirror");
+
+void addClient(ClientACL& acl, uint8_t first_byte, uint8_t perms, bool shared_login = false) {
+  AclMirror* m = reinterpret_cast<AclMirror*>(&acl);
+  ClientInfo& c = m->clients[m->num_clients++];
+  memset(&c, 0, sizeof(c));
+  for (int i = 0; i < PUB_KEY_SIZE; i++) c.id.pub_key[i] = (uint8_t)(first_byte + i);
+  c.permissions = perms;
+  c.shared_login = shared_login;
+}
+
+mesh::Packet anonFrom(uint8_t first_byte, uint8_t route, bool spoof_tail = false) {
+  mesh::Packet p = make(route, PAYLOAD_TYPE_ANON_REQ);
+  p.payload[0] = 0x64;
+  for (int i = 0; i < PUB_KEY_SIZE; i++) p.payload[1 + i] = (uint8_t)(first_byte + i);
+  if (spoof_tail) p.payload[PUB_KEY_SIZE] ^= 0x01;
+  p.payload_len = 1 + PUB_KEY_SIZE + 18;
+  return p;
+}
+
+}  // namespace
+
+TEST_F(FlowFilterTest, AdminGetsFourTimesTheBurstOnDirectRoutes) {
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  run("filter flow on");
+  run("filter flow direct on");
+  EXPECT_EQ(12, burst(directReq(0x64, 0x82), 30)) << "req burst 3 x 4";
+  EXPECT_EQ(3, burst(directReq(0x64, 0x13), 30)) << "strangers keep the normal burst";
+}
+
+TEST_F(FlowFilterTest, AdminFloodTrafficIsNoLongerUnlimited) {
+  // Before: a flood packet matching the access list skipped every check,
+  // the flow limiter included. Now it gets the wider burst, not a free pass.
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  run("filter rate 0 0 60");
+  run("filter flow on");
+  EXPECT_EQ(12, burst(floodReq(0x64, 0x82), 30));
+}
+
+TEST_F(FlowFilterTest, AdminFloodTrafficStillSkipsTheOtherChecks) {
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  run("filter hops 0 0");   // drops every flood request
+  run("filter flow on");
+  EXPECT_EQ(12, burst(floodReq(0x64, 0x82), 30)) << "only the flow limit applies to it";
+  EXPECT_EQ(0, burst(floodReq(0x64, 0x13), 5)) << "everyone else meets the hop limit";
+}
+
+TEST_F(FlowFilterTest, GuestsAndSharedLoginsAreNotTrusted) {
+  addClient(acl, 0x82, PERM_ACL_GUEST);
+  addClient(acl, 0x90, PERM_ACL_READ_WRITE, true);
+  run("filter flow on");
+  run("filter flow direct on");
+  EXPECT_EQ(3, burst(directReq(0x64, 0x82), 30));
+  EXPECT_EQ(3, burst(directReq(0x64, 0x90), 30));
+}
+
+TEST_F(FlowFilterTest, ReadOnlyAndReadWriteEntriesAreTrusted) {
+  addClient(acl, 0x82, PERM_ACL_READ_ONLY);
+  addClient(acl, 0x90, PERM_ACL_READ_WRITE);
+  run("filter flow on");
+  run("filter flow direct on");
+  EXPECT_EQ(12, burst(directReq(0x64, 0x82), 30));
+  EXPECT_EQ(12, burst(directReq(0x64, 0x90), 30));
+}
+
+TEST_F(FlowFilterTest, LoginWithTheAdminKeyGetsTheWiderBurst) {
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  run("filter rate 7 0 60");
+  run("filter flow on");
+  EXPECT_EQ(16, burst(anonFrom(0x82, ROUTE_TYPE_FLOOD), 40)) << "anon burst 4 x 4";
+}
+
+TEST_F(FlowFilterTest, LoginThatOnlyCopiesTheFirstByteIsHeldToTheNormalLimit) {
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  run("filter rate 7 0 60");
+  run("filter flow on");
+  EXPECT_EQ(4, burst(anonFrom(0x82, ROUTE_TYPE_FLOOD, true), 40));
+}
+
+TEST_F(FlowFilterTest, AclMultiplierIsFourByDefault) {
+  EXPECT_EQ("> Filter: flow acl x4, trusted drops 0", run("filter flow acl"));
+}
+
+TEST_F(FlowFilterTest, AclMultiplierCanBeSetAndPersists) {
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  EXPECT_EQ("> Filter: OK", run("filter flow acl 2"));
+  reload();
+  EXPECT_EQ("> Filter: flow acl x2, trusted drops 0", run("filter flow acl"));
+  run("filter flow on");
+  run("filter flow direct on");
+  EXPECT_EQ(6, burst(directReq(0x64, 0x82), 30));
+}
+
+TEST_F(FlowFilterTest, AclMultiplierOneTreatsTheAccessListLikeEveryoneElse) {
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  run("filter flow acl 1");
+  run("filter flow on");
+  run("filter flow direct on");
+  EXPECT_EQ(3, burst(directReq(0x64, 0x82), 30));
+}
+
+TEST_F(FlowFilterTest, AclMultiplierRejectsValuesOutOfRange) {
+  EXPECT_EQ("> Filter: error <mult> range is 1-16", run("filter flow acl 0"));
+  EXPECT_EQ("> Filter: error <mult> range is 1-16", run("filter flow acl 17"));
+  EXPECT_EQ("> Filter: error <mult> range is 1-16", run("filter flow acl x"));
+  EXPECT_EQ("> Filter: flow acl x4, trusted drops 0", run("filter flow acl"));
+}
+
+TEST_F(FlowFilterTest, TrustedDropsAreCounted) {
+  addClient(acl, 0x82, PERM_ACL_ADMIN);
+  run("filter flow on");
+  run("filter flow direct on");
+  burst(directReq(0x64, 0x82), 15);   // 12 pass, 3 dropped
+  burst(directReq(0x64, 0x13), 5);    // 3 pass, 2 dropped, not trusted
+  EXPECT_EQ("> Filter: flow acl x4, trusted drops 3", run("filter flow acl"));
+}
+
+TEST_F(FlowFilterTest, AnOlderPrefsFileLoadsTheAclDefault) {
+  run("filter flow acl 9");
+  std::vector<uint8_t>& raw = fs.raw(FILTER_PREFS_FILE);
+  raw.resize(offsetof(FilterPrefs, flow_acl));
+  reload();
+  EXPECT_EQ("> Filter: flow acl x4, trusted drops 0", run("filter flow acl"));
+}
+
+TEST_F(FlowFilterTest, OutOfRangeStoredAclMultiplierIsClamped) {
+  run("filter flow acl 3");
+  std::vector<uint8_t>& raw = fs.raw(FILTER_PREFS_FILE);
+  reinterpret_cast<FilterPrefs*>(raw.data())->flow_acl = 0;
+  reload();
+  EXPECT_EQ("> Filter: flow acl x1, trusted drops 0", run("filter flow acl"));
+  reinterpret_cast<FilterPrefs*>(fs.raw(FILTER_PREFS_FILE).data())->flow_acl = 99;
+  reload();
+  EXPECT_EQ("> Filter: flow acl x16, trusted drops 0", run("filter flow acl"));
+}
+
+TEST_F(FlowFilterTest, ResetRestoresTheAclDefault) {
+  run("filter flow acl 7");
+  run("filter reset");
+  EXPECT_EQ("> Filter: flow acl x4, trusted drops 0", run("filter flow acl"));
+}
+
+TEST_F(FlowFilterTest, StatusAndStatsRepliesAreUnchanged) {
+  // existing replies are a consumed interface: the multiplier has its own command
+  std::string s = run("filter flow");
+  EXPECT_FALSE(contains(s, "acl")) << s;
+  EXPECT_EQ("> Flow off, direct off, 0/128 flows. Drops req 0, conv 0, group 0, anon 0 (direct 0, machine 0)",
+            run("filter stats flow"));
 }
 
 int main(int argc, char** argv) {
