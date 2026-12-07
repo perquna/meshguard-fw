@@ -9,7 +9,7 @@ en
 ## Packet filter
 
 `filter ...` (alleen repeater). Standaard **uit**. Direct-routed pakketten worden overgeslagen (behalve met `filter flow direct on`) en
-ACL-contactpakketten zijn uitgezonderd. De status wordt bewaard in `/filter_prefs`.
+ACL-contactpakketten zijn uitgezonderd (van de per-flow-limiter maar deels, zie `filter flow acl`). De status wordt bewaard in `/filter_prefs`.
 
 - `filter`: status en totalen per reden
 - `filter help`
@@ -47,6 +47,8 @@ ACL-contactpakketten zijn uitgezonderd. De status wordt bewaard in `/filter_pref
 - `filter flow direct on|off` (ook direct-routed pakketten beperken, bv. pollen over een geleerde route)
 - `filter flow <req|conv|group|anon> <burst> <secs>` (burst 0-255, `0` = klasse uit; secs 1-3600;
   standaard req 3/60, conv 6/20, group 10/12, anon 4/150; flows met machine-timing vullen half zo snel bij)
+- `filter flow acl [1-16]` (burst-vermenigvuldiger voor pakketten van of naar opgeslagen ACL-contacten die geen gast zijn,
+  standaard 4; logins matchen op de hele sleutel, de rest op de hash van 1 byte; `1` = geen uitzondering)
 - `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
   (`air` = geschatte bespaarde zendtijd)
 

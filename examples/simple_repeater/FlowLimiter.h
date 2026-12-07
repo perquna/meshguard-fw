@@ -27,6 +27,11 @@
 // Unlike the per-type limiters this one also runs on direct-routed packets
 // when enabled: steady polling of a repeater over a learned route never floods.
 //
+// Packets to or from a contact on the repeater's access list (a trusted
+// sender, see isTrusted()) get the class burst times a multiplier, so an
+// admin session relayed through this repeater has room; the refill rate is
+// the same as everyone else's, so a sender spoofing an admin is still capped.
+//
 // A flow whose packets arrive like clockwork (at least FLOW_MACHINE_SAMPLES
 // intervals, jitter under 15 % of the mean) is a machine: its refill period is
 // doubled. People do not type on a timer.
@@ -43,6 +48,11 @@
 #define FLOW_MACHINE_SAMPLES  6
 #define FLOW_MAX_BURST        255
 #define FLOW_MAX_SECS         3600
+#define FLOW_TRUST_DEFAULT    4
+#define FLOW_TRUST_MAX        16
+// Burst tolerance ceiling, ms (~12 days): keeps the bucket arithmetic inside
+// the signed 32-bit range however large burst x multiplier x period gets.
+#define FLOW_MAX_TOLERANCE    0x3FFFFFFFu
 
 enum FlowClass : uint8_t {
   FLOW_REQ = 0,
@@ -78,12 +88,14 @@ struct FlowResult {
   bool allowed;
   uint8_t cls;
   bool machine;
+  bool trusted;   // checked with the access-list multiplier
 };
 
 class FlowLimiter {
   FlowEntry _e[FLOW_TABLE_SIZE];
   uint8_t _burst[FLOW_CLASS_COUNT];
   uint16_t _secs[FLOW_CLASS_COUNT];
+  uint8_t _trust;
   int _count;
 
   static bool isMachine(const FlowEntry& e) {
@@ -152,6 +164,44 @@ public:
       _burst[i] = FLOW_DEFAULT_BURST[i];
       _secs[i] = FLOW_DEFAULT_SECS[i];
     }
+    _trust = FLOW_TRUST_DEFAULT;
+  }
+
+  // Burst multiplier for trusted senders, 1 (no special treatment) to 16.
+  void setTrust(uint8_t mult) {
+    if (mult < 1) mult = 1;
+    if (mult > FLOW_TRUST_MAX) mult = FLOW_TRUST_MAX;
+    _trust = mult;
+  }
+  uint8_t trust() const { return _trust; }
+
+  // Whether a packet comes from or goes to one of `keys` (full public keys of
+  // the access list). A login (ANON_REQ) carries the sender's whole key, so it
+  // must match it whole; requests and conversation carry one byte of each
+  // end, as the filter's existing access-list exemption matches them. Group
+  // traffic has no sender in the clear and is never trusted.
+  static bool isTrusted(const mesh::Packet* p, const uint8_t* const* keys, int n) {
+    switch (p->getPayloadType()) {
+      case PAYLOAD_TYPE_ANON_REQ:
+        if (p->payload_len < 1 + PUB_KEY_SIZE) return false;
+        for (int i = 0; i < n; i++) {
+          if (memcmp(&p->payload[1], keys[i], PUB_KEY_SIZE) == 0) return true;
+        }
+        return false;
+
+      case PAYLOAD_TYPE_REQ:
+      case PAYLOAD_TYPE_RESPONSE:
+      case PAYLOAD_TYPE_TXT_MSG:
+      case PAYLOAD_TYPE_PATH:
+        if (p->payload_len < 2) return false;
+        for (int i = 0; i < n; i++) {
+          if (keys[i][0] == p->payload[0] || keys[i][0] == p->payload[1]) return true;
+        }
+        return false;
+
+      default:
+        return false;
+    }
   }
 
   void configure(uint8_t cls, uint8_t burst, uint16_t secs) {
@@ -218,12 +268,13 @@ public:
     return true;
   }
 
-  FlowResult check(const mesh::Packet* p, uint32_t now) {
-    FlowResult r = { false, true, 0, false };
+  FlowResult check(const mesh::Packet* p, uint32_t now, bool trusted = false) {
+    FlowResult r = { false, true, 0, false, trusted };
     uint8_t key[FLOW_KEY_LEN];
     if (!classify(p, &r.cls, key)) return r;
-    uint8_t b = _burst[r.cls];
+    uint32_t b = _burst[r.cls];
     if (b == 0) return r;   // class off
+    if (trusted) b *= _trust;
     r.tracked = true;
 
     FlowEntry& e = find(key, now);
@@ -243,7 +294,9 @@ public:
       e.tat = now;
       ahead = 0;
     }
-    if ((uint32_t)ahead > (uint32_t)(b - 1) * period) {
+    uint64_t tolerance = (uint64_t)(b - 1) * period;
+    if (tolerance > FLOW_MAX_TOLERANCE) tolerance = FLOW_MAX_TOLERANCE;
+    if ((uint64_t)(uint32_t)ahead > tolerance) {
       if (e.drops < 0xFFFF) e.drops++;
       r.allowed = false;
     } else {
