@@ -30,6 +30,8 @@ Base: DMC v1.19.0 (`dmc-dev`). Requires mg1.
   destination hash.
 - The reply of `filter flow acl` includes `trusted drops`: flow drops of
   access-list packets.
+- Docs: a "MeshGuard Repeater" recommended setup in
+  `packet_filter_reference.md`, the settings E5 runs, for new repeaters.
 
 ### Changed
 - **Flood packets of access-list contacts now go through the per-flow

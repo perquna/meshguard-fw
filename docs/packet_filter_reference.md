@@ -1262,6 +1262,38 @@ filter hops 04 8
 
 Take into account that `filter hash 2` will block (not forward) all "legacy" packets that are not using multibyte paths.
 
+## MeshGuard Repeater (anti-flood baseline)
+
+The setup MeshGuard runs in production (first on E5, December 2026): stop
+third-party data traffic, limit each flow on its own, including polling over
+learned routes, and cap advert loops from bootlooping nodes.
+
+```text
+filter on
+filter flow on
+filter flow direct on
+filter hops 06 0
+filter advert 40
+filter malformed on
+filter age 60
+```
+
+Everything else stays at its default, including the flow limits
+(`req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`) and
+`filter flow acl 4`.
+
+* `filter hops 06 0` stops relaying GRP_DATA (third-party app data) beyond the
+  sender's neighbours.
+* `filter advert 40` relays each node's advert at most once per 40 h. Keep the
+  window below the flood advert interval of the repeaters around you, or their
+  regular adverts are held back too.
+* Save your own companion in the repeater's access list as Admin, so admin
+  sessions relayed through it get the wider flow burst (see
+  [Access list](#access-list)).
+* On a new repeater, start with `filter dryrun on` for a few days, check
+  `filter stats flow` and `filter stats advert`, then `filter dryrun off` and
+  `clear stats`.
+
 ## Blocking a Noisy Channel
 
 ```text
