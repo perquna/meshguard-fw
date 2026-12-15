@@ -73,6 +73,7 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter channel scope` / `filter channel scope <channel> <regions\|*\|none>` / `<channel> off` | Per-channel scope rules (see [Channel scope rules](#channel-scope-rules)) |
 | `filter channel only` / `filter channel only <channel,...>` / `off` | Channel allowlist (see [Channel allowlist](#channel-allowlist)) |
 | `filter advert time` / `filter advert time on\|off\|<skew minutes>` | Replayed and future-dated adverts (see [Advert time check](#advert-time-check)) |
+| `filter profile` / `filter profile apply` | Show or apply the recommended profile (see [Recommended profile](#recommended-profile)) |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
 | `filter sender list` | Sender rules, in evaluation order |
@@ -577,6 +578,37 @@ without dropping. They are stored in their own file, `/pq_prefs`.
 filter stats pq
 > PQ drops: unscoped 0, multipart 0, key 0, sweep 0, dead 0, discover 0, scope 0, only 0, replay 0, future 0
 ```
+
+## Recommended profile
+
+Release builds of PQ-mesh start a **fresh install** (no `/filter_prefs` and no
+`/pq_prefs` yet) with a recommended profile, so an owner can flash and run.
+A repeater that already has settings keeps them.
+
+```text
+filter profile
+> Profile: filter on, hops 00/01/07/08 12, 06 0, unscoped 00/07 2, flow on + direct, sweep 10/60, advert 40h, malformed on, age 60, multipart on
+filter profile apply
+> Filter: recommended profile applied
+```
+
+| Setting | Profile | Stock |
+| --- | --- | --- |
+| `filter` | on, not dry-run | off |
+| `filter hops` REQ, RESPONSE, ANON_REQ, PATH | 12 | 8 |
+| `filter hops` GRP_DATA | 0 | 8 |
+| `filter hops unscoped` REQ, ANON_REQ | 2 | same as `filter hops` |
+| `filter flow` / `flow direct` | on / on (default classes, `acl` 4) | off / off |
+| `filter flow sweep` | 10 targets per 60 min | off |
+| `filter advert` | 40 h | off |
+| `filter malformed` | on | off |
+| `filter age` | 60 min | off |
+| `filter multipart` | on | off |
+
+Everything else stays stock, including the shared per-type rate limits.
+`filter profile apply` replaces every filter setting with the profile (lists
+such as channel blocks, rules and the watch list are emptied); `filter reset` goes back to
+stock. Builds without `-DPQ_PROFILE=1` (and the unit tests) start stock.
 
 ## Unscoped hop limits
 
@@ -1494,7 +1526,9 @@ filter age 60
 
 Everything else stays at its default, including the flow limits
 (`req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`) and
-`filter flow acl 4`.
+`filter flow acl 4`. PQ-mesh release builds apply a profile built on this
+baseline by themselves on a fresh install (see
+[Recommended profile](#recommended-profile)).
 
 * `filter hops 06 0` stops relaying GRP_DATA (third-party app data) beyond the
   sender's neighbours.

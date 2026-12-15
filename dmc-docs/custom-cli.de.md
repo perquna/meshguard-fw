@@ -51,6 +51,7 @@ ACL-Kontaktpakete sind ausgenommen (vom Per-Flow-Limiter nur teilweise, siehe `f
 - `filter flow acl [1-16]` (Burst-Multiplikator für Pakete von oder an gespeicherte ACL-Kontakte, die keine Gäste sind,
   Standard 4; Logins zählen über den ganzen Schlüssel, der Rest über den 1-Byte-Hash; `1` = keine Sonderbehandlung)
 - PQ-mesh-Richtlinien, standardmäßig alle aus, gespeichert in `/pq_prefs` (Details: `docs/packet_filter_reference.md`, PQ-mesh Policies):
+  - `filter profile [apply]` (empfohlenes Profil anzeigen oder anwenden; Release-Builds wenden es bei einer Neuinstallation an)
   - `filter hops unscoped [<Typ> <max|off>]` (Hop-Limit nur für Floods ohne Region; mit Region und direkt gilt `filter hops`)
   - `filter multipart [on|off]` (MULTIPART muss auch die Hop-Limits des eingepackten Typs einhalten)
   - `filter key [list|clear|add <hex> [secs]|remove <hex>]` (Regel auf den vollen Schlüssel von Adverts und Logins; secs 0 = sperren)

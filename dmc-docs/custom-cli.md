@@ -51,6 +51,7 @@ ACL-contactpakketten zijn uitgezonderd (van de per-flow-limiter maar deels, zie 
 - `filter flow acl [1-16]` (burst-vermenigvuldiger voor pakketten van of naar opgeslagen ACL-contacten die geen gast zijn,
   standaard 4; logins matchen op de hele sleutel, de rest op de hash van 1 byte; `1` = geen uitzondering)
 - PQ-mesh-policies, standaard allemaal uit, opgeslagen in `/pq_prefs` (details: `docs/packet_filter_reference.md`, PQ-mesh Policies):
+  - `filter profile [apply]` (toon of pas het aanbevolen profiel toe; releasebuilds passen het toe bij een verse installatie)
   - `filter hops unscoped [<type> <max|off>]` (hoplimiet alleen voor floods zonder regio; met regio en direct volgen `filter hops`)
   - `filter multipart [on|off]` (MULTIPART moet ook de hoplimieten van het ingepakte type halen)
   - `filter key [list|clear|add <hex> [secs]|remove <hex>]` (regel op de volledige sleutel van adverts en logins; secs 0 = blokkeren)

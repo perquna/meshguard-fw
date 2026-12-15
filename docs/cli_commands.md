@@ -463,6 +463,7 @@ filter flow acl
 All off by default; they act only while `filter on`, count without dropping in dry-run, and are stored in `/pq_prefs`.
 
 **Usage:**
+- `filter profile` — show the recommended profile; `filter profile apply` — replace every filter setting with it (release builds apply it on a fresh install)
 - `filter hops unscoped` — list the hop limits for unscoped floods
 - `filter hops unscoped <type> <max_hops|off>`
 - `filter multipart` / `filter multipart <on|off>` — MULTIPART must also pass the hop limits of the type it wraps

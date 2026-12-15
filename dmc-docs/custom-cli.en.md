@@ -48,6 +48,7 @@ packets are exempt (from the per-flow limiter only partly, see `filter flow acl`
 - `filter flow acl [1-16]` (burst multiplier for packets to or from saved, non-guest ACL contacts, default 4;
   logins match on the whole key, the rest on the 1-byte hash; `1` = no special treatment)
 - PQ-mesh policies, all off by default, stored in `/pq_prefs` (details: `docs/packet_filter_reference.md`, PQ-mesh Policies):
+  - `filter profile [apply]` (show or apply the recommended profile; release builds apply it on a fresh install)
   - `filter hops unscoped [<type> <max|off>]` (hop limit for unscoped floods only; scoped and direct keep `filter hops`)
   - `filter multipart [on|off]` (MULTIPART must also pass the hop limits of the type it wraps)
   - `filter key [list|clear|add <hex> [secs]|remove <hex>]` (full-key rule for adverts and logins; secs 0 = block)

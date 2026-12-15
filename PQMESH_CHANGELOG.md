@@ -18,11 +18,20 @@ and whether anything existing behaves differently.
 Base: DMC `dmc-dev` at 0ecf6d4c (v1.19.0 plus the unreleased changes listed
 under DMC below). Requires pq2.
 
-**Every new policy is off by default.** Flashing pq3 changes nothing until a
-policy is switched on; try each in dry-run first (`filter dryrun on`). The
-PQ-mesh settings live in their own file, `/pq_prefs`.
+**A fresh install starts with the recommended profile** (release builds):
+filter on; GRP_DATA not relayed past the first hop; unscoped requests and
+logins at most 2 hops, scoped ones and their replies up to 12; per-flow limits
+on, routed traffic included; login sweeps capped at 10 nodes per hour; advert
+window 40 h; malformed scan, 60-minute message age and the multipart check on.
+**A repeater that already has filter settings keeps them**: on an upgrade
+every new policy is off until switched on (`filter profile apply` takes the
+whole profile). The PQ-mesh settings live in their own file, `/pq_prefs`.
 
 ### Added
+- **Recommended profile:** `filter profile` shows it, `filter profile apply`
+  applies it; release builds (`-DPQ_PROFILE=1`) apply it on a fresh install.
+  `filter reset` still goes back to stock DMC defaults. Owner guide:
+  `docs/pqmesh_owner_guide.md`.
 - **Separate hop limits for unscoped floods:** `filter hops unscoped <type>
   <max|off>`, and `filter hops unscoped` to list them. Unscoped floods of that
   type (FLOOD, or TRANSPORT_FLOOD with code 0) stop after `max` hops; scoped
@@ -84,8 +93,9 @@ PQ-mesh settings live in their own file, `/pq_prefs`.
   with duty-cycle gating on; stored values are kept.
 
 ### Upgrade notes
-- Settings are kept. The new `/pq_prefs` file is created on the first change;
-  without it every PQ-mesh policy is off.
+- Settings are kept, and the profile is not applied over them. The new
+  `/pq_prefs` file is created on the first change; without it every PQ-mesh
+  policy is off.
 - A downgrade to pq2 ignores `/pq_prefs`.
 - Renamed from MeshGuard: the version file is `PQMESH_VERSION`, release tags
   are `pqmesh-pqN`, and builds report `-pqN-` in `ver`.
