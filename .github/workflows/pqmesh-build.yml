@@ -73,6 +73,8 @@ jobs:
           FIRMWARE_VERSION: ${{ env.DMC_BASE_VERSION }}
           # stamped into `ver`: v1.19.0-pq3-dutchmeshcore.nl-<commit>
           DMC_CHANNEL: ${{ needs.notes.outputs.version }}
+          # fresh installs start with the recommended filter profile
+          PLATFORMIO_BUILD_FLAGS: -DPQ_PROFILE=1
         run: bash build.sh build-firmware ${{ matrix.target }}
       - uses: actions/download-artifact@v4
         with:

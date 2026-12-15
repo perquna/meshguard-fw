@@ -121,6 +121,7 @@ class Filter {
   mesh::GroupChannel _pq_only_ch[PQ_CHANNEL_ONLY];
   uint8_t _pq_only_ok[PQ_CHANNEL_ONLY];
   bool _pq_stale = false;   // a watch-list change: resolve the channel rules again
+  bool _fresh_profile = PQ_PROFILE != 0;   // apply the recommended profile on a fresh install
 
   bool pqTrusted(const mesh::Packet *packet);
   bool pqEarly(const mesh::Packet *packet);
@@ -214,6 +215,10 @@ public:
   void setPacketRegion(const char *name) { _region = name; }
   // False when the PQ discovery-reply limit holds this reply back.
   bool allowDiscoverReply();
+  // The PQ-mesh recommended profile (FilterPq.cpp): applied by load() on a
+  // fresh install when enabled, or by `filter profile apply`.
+  void applyProfile();
+  void setFreshProfile(bool on) { _fresh_profile = on; }
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
   static bool srcHash(const mesh::Packet *packet, uint8_t *out);

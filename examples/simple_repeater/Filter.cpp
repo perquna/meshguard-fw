@@ -1146,7 +1146,14 @@ bool Filter::load(FILESYSTEM* fs) {
   _advert.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 24) ^ ((uint32_t)nextRandom() << 8));
   loadPq(fs);   // its own file, read whether or not the filter prefs exist
 
-  if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
+  if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) {
+    // a fresh install: no settings of either kind yet
+    if (_fresh_profile && fs != nullptr && !fs->exists(PQ_PREFS_FILE)) {
+      applyProfile();
+      save(fs);
+    }
+    return true;
+  }
 
 #if defined(RP2040_PLATFORM)
   File file = fs->open(FILTER_PREFS_FILE, "r");

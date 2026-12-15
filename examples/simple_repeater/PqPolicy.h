@@ -19,6 +19,12 @@
 
 #define PQ_PREFS_FILE          "/pq_prefs"
 
+// Release builds set PQ_PROFILE=1 so a fresh install starts with the
+// recommended profile; other builds (and the unit tests) start stock.
+#ifndef PQ_PROFILE
+  #define PQ_PROFILE 0
+#endif
+
 #define PQ_HOPS_SAME           0xFF   // unscoped hop limit: same as `filter hops`
 #define PQ_KEY_COUNT           16     // full-key rules
 #define PQ_KEY_PREFIX          8      // bytes of a key a rule stores and compares

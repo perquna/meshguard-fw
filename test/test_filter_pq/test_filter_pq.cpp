@@ -520,6 +520,140 @@ TEST_F(PqFilterTest, EveryReplyFitsTheBuffer) {
   EXPECT_LE(run("filter stats pq").size(), (size_t)FILTER_REPLY_SIZE - 1);
 }
 
+// ---- recommended profile -------------------------------------------------------------
+
+namespace {
+
+std::string cmd(Filter& f, FsMock& fs, const char* c) {
+  char buf[128];
+  char out[FILTER_REPLY_SIZE] = "";
+  strncpy(buf, c, sizeof(buf) - 1);
+  buf[sizeof(buf) - 1] = '\0';
+  f.handleCommand(&fs, buf, out);
+  return out;
+}
+
+void expectProfile(Filter& f, FsMock& fs) {
+  EXPECT_TRUE(contains(cmd(f, fs, "filter"), "Filter on"));
+  EXPECT_EQ("> Filter: dry-run off", cmd(f, fs, "filter dryrun"));
+  std::string hops = cmd(f, fs, "filter hops");
+  EXPECT_TRUE(contains(hops, "00: 12")) << hops;
+  EXPECT_TRUE(contains(hops, "01: 12")) << hops;
+  EXPECT_TRUE(contains(hops, "06: 0")) << hops;
+  EXPECT_TRUE(contains(hops, "07: 12")) << hops;
+  EXPECT_TRUE(contains(hops, "08: 12")) << hops;
+  EXPECT_TRUE(contains(hops, "05: 32")) << hops;
+  EXPECT_TRUE(contains(hops, "02: 8")) << hops;
+  std::string rate = cmd(f, fs, "filter rate");
+  EXPECT_TRUE(contains(rate, "08: 5,60,0")) << "rate limits stay at the defaults";
+  std::string un = cmd(f, fs, "filter hops unscoped");
+  EXPECT_TRUE(contains(un, "00: 2")) << un;
+  EXPECT_TRUE(contains(un, "07: 2")) << un;
+  EXPECT_EQ("> Filter: flow on, direct on, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, 0/128 flows",
+            cmd(f, fs, "filter flow"));
+  EXPECT_EQ("> Filter: flow acl x4, trusted drops 0", cmd(f, fs, "filter flow acl"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter flow sweep"), "10 targets per 60 min"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter flow dead"), "(off)"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter advert"), "window 40h"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter advert time"), "check off"));
+  EXPECT_EQ("> Filter: malformed text scan on", cmd(f, fs, "filter malformed"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter age"), "60"));
+  EXPECT_EQ("> Filter: multipart check on, drops 0", cmd(f, fs, "filter multipart"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter discover"), "(off)"));
+  EXPECT_EQ("> Keys 0/16", cmd(f, fs, "filter key list"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter channel only"), "off"));
+  EXPECT_EQ("> Filter: minimal 1 bytes path hash size", cmd(f, fs, "filter hash"));
+}
+
+}  // namespace
+
+TEST(PqProfile, StockBuildsStartStock) {
+  ClientACL acl;
+  FixedClock clock;
+  FsMock fs{true};
+  Filter f(acl, clock);
+  ASSERT_TRUE(f.load(&fs));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter"), "Filter off"));
+}
+
+TEST(PqProfile, AFreshInstallStartsWithTheProfile) {
+  ClientACL acl;
+  FixedClock clock;
+  FsMock fs{true};
+  Filter f(acl, clock);
+  f.setFreshProfile(true);
+  ASSERT_TRUE(f.load(&fs));
+  expectProfile(f, fs);
+
+  Filter again(acl, clock);   // and it is saved, so the next boot keeps it
+  again.setFreshProfile(true);
+  ASSERT_TRUE(again.load(&fs));
+  expectProfile(again, fs);
+}
+
+TEST(PqProfile, ExistingSettingsAreNeverReplaced) {
+  ClientACL acl;
+  FixedClock clock;
+  FsMock fs{true};
+  {
+    Filter old(acl, clock);
+    ASSERT_TRUE(old.load(&fs));
+    cmd(old, fs, "filter hops 0 1");   // an upgraded node, settings saved
+  }
+  Filter f(acl, clock);
+  f.setFreshProfile(true);
+  ASSERT_TRUE(f.load(&fs));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter"), "Filter off"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter hops"), "00: 1"));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter flow sweep"), "(off)"));
+}
+
+TEST(PqProfile, OnlyPqSettingsAlsoCountAsConfigured) {
+  ClientACL acl;
+  FixedClock clock;
+  FsMock fs{true};
+  {
+    Filter f(acl, clock);
+    ASSERT_TRUE(f.load(&fs));
+    cmd(f, fs, "filter key add 0b0c0d0e");
+  }
+  fs.raw(FILTER_PREFS_FILE).clear();
+  fs.remove(FILTER_PREFS_FILE);
+  Filter f(acl, clock);
+  f.setFreshProfile(true);
+  ASSERT_TRUE(f.load(&fs));
+  EXPECT_TRUE(contains(cmd(f, fs, "filter"), "Filter off"));
+}
+
+TEST_F(PqFilterTest, ProfileCommands) {
+  EXPECT_EQ("> Profile: filter on, hops 00/01/07/08 12, 06 0, unscoped 00/07 2, flow on + direct, sweep 10/60, "
+            "advert 40h, malformed on, age 60, multipart on",
+            run("filter profile"));
+  run("filter key add 0b0c0d0e");
+  EXPECT_EQ("> Filter: recommended profile applied", run("filter profile apply"));
+  expectProfile(*filter, fs);
+  reload();
+  expectProfile(*filter, fs);
+  EXPECT_EQ("> Filter: syntax error 'filter profile [apply]'", run("filter profile now"));
+}
+
+TEST_F(PqFilterTest, ResetAfterTheProfileGoesBackToStock) {
+  run("filter profile apply");
+  run("filter reset");
+  EXPECT_TRUE(contains(run("filter"), "Filter off"));
+  EXPECT_TRUE(contains(run("filter hops unscoped"), "none"));
+}
+
+TEST_F(PqFilterTest, ProfileStopsWhatItShould) {
+  run("filter profile apply");
+  EXPECT_FALSE(pass(groupText("Public", ROUTE_TYPE_FLOOD, PAYLOAD_TYPE_GRP_DATA))) << "GRP_DATA beyond 0 hops";
+  EXPECT_FALSE(pass(req(0x50, 0x47, ROUTE_TYPE_FLOOD, 2))) << "unscoped request at 2 hops";
+  EXPECT_TRUE(pass(req(0x50, 0x48, ROUTE_TYPE_FLOOD, 1)));
+  EXPECT_TRUE(pass(req(0x50, 0x49, ROUTE_TYPE_TRANSPORT_FLOOD, 11))) << "scoped reaches 12";
+  EXPECT_FALSE(pass(req(0x50, 0x4A, ROUTE_TYPE_TRANSPORT_FLOOD, 12)));
+  EXPECT_TRUE(pass(groupText("Public"))) << "ordinary chat passes";
+}
+
 int main(int argc, char** argv) {
   ::testing::InitGoogleTest(&argc, argv);
   return RUN_ALL_TESTS();

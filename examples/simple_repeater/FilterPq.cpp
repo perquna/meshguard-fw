@@ -16,6 +16,11 @@ static const char PQ_CHANNEL_ONLY_HELP[] =
 static const char PQ_CHANNEL_UNKNOWN[] =
     "> Filter: error channel is Public, #name or a watch label";
 
+static const char PQ_PROFILE_TEXT[] =
+    "> Profile: filter on, hops 00/01/07/08 12, 06 0, unscoped 00/07 2, flow on + direct, sweep 10/60, "
+    "advert 40h, malformed on, age 60, multipart on";
+
+static_assert(sizeof(PQ_PROFILE_TEXT) <= FILTER_REPLY_SIZE, "profile text no longer fits the reply buffer");
 static_assert(sizeof(PQ_KEY_HELP) <= FILTER_REPLY_SIZE, "key help no longer fits the reply buffer");
 static_assert(sizeof(PQ_CHANNEL_SCOPE_HELP) <= FILTER_REPLY_SIZE, "scope help no longer fits the reply buffer");
 
@@ -162,6 +167,38 @@ void Filter::resolvePqChannels() {
   }
 }
 
+// ---- recommended profile ----------------------------------------------------------
+
+// Safe enough to flash and forget, effective against the floods seen in the
+// field: GRP_DATA stays local, unscoped requests and logins stay within two
+// hops while scoped ones (and their replies) reach 12, flows are limited one
+// by one, login sweeps are capped, advert loops are slowed down. The shared
+// per-type rate limits stay at their defaults. Everything else stays stock.
+void Filter::applyProfile() {
+  resetPrefs();
+  _prefs.filter_enabled = true;
+  _prefs.dryrun = false;
+  _prefs.payload_prefs[PAYLOAD_TYPE_REQ].hops_max = 12;
+  _prefs.payload_prefs[PAYLOAD_TYPE_RESPONSE].hops_max = 12;
+  _prefs.payload_prefs[PAYLOAD_TYPE_ANON_REQ].hops_max = 12;
+  _prefs.payload_prefs[PAYLOAD_TYPE_PATH].hops_max = 12;
+  _prefs.payload_prefs[PAYLOAD_TYPE_GRP_DATA].hops_max = 0;
+  _prefs.flow_enabled = true;
+  _prefs.flow_direct = true;
+  _prefs.advert_hours = 40;
+  _advert.setWindowHours(_prefs.advert_hours);
+  _prefs.filter_malformed = true;
+  _prefs.age_mins = 60;
+  initLimiters();
+  initFlow();
+
+  _pq.hops_unscoped[PAYLOAD_TYPE_REQ] = 2;
+  _pq.hops_unscoped[PAYLOAD_TYPE_ANON_REQ] = 2;
+  _pq.multipart = true;
+  _pq.sweep_targets = 10;
+  _pq.sweep_mins = 60;
+}
+
 // ---- prefs ------------------------------------------------------------------------
 
 void Filter::resetPq() {
@@ -280,6 +317,20 @@ bool Filter::handlePqCommand(FILESYSTEM* fs, const char** parts, int n, char* re
   if (strcmp(a, "watch") == 0) {
     _pq_stale = true;
     return false;
+  }
+
+  // filter profile [apply]
+  if (strcmp(a, "profile") == 0) {
+    if (n == 2) {
+      strcpy(reply, PQ_PROFILE_TEXT);
+    } else if (n == 3 && strcmp(b, "apply") == 0) {
+      applyProfile();
+      save(fs);
+      strcpy(reply, "> Filter: recommended profile applied");
+    } else {
+      strcpy(reply, "> Filter: syntax error 'filter profile [apply]'");
+    }
+    return true;
   }
 
   // filter hops unscoped [<type> <max|off>]
