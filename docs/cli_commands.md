@@ -325,6 +325,8 @@ filter
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
 - `filter stats flow` — drops by the per-flow limiter per class, and the worst flows
+- `filter stats key` — the full-key rules and their drops
+- `filter stats pq` — drops of every PQ-mesh policy in one line
 
 **Example:**
 ```text
@@ -454,6 +456,51 @@ filter flow acl
 ```
 
 **Note:** Each flow (REQ/RESPONSE/TXT/PATH: destination + source hash; group: channel hash + first relay; ANON_REQ: destination + sender key prefix) gets its own token bucket, checked before the per-type rate limit, so one flooder does not use up the budget everyone shares. A flow timed like a machine (6+ intervals, jitter under 15 %) refills at half the rate. Direct-routed packets are checked only with `filter flow direct on`. Packets to or from a saved, non-guest access-list contact (login: whole sender key; REQ/RESPONSE/TXT/PATH: 1-byte source or destination hash) get the burst times `acl`, at the normal rate; this also applies to flood priority packets, which skip the other checks but not this one. Drops are reported by `filter stats flow`.
+
+---
+
+### PQ-mesh policies
+All off by default; they act only while `filter on`, count without dropping in dry-run, and are stored in `/pq_prefs`.
+
+**Usage:**
+- `filter hops unscoped` — list the hop limits for unscoped floods
+- `filter hops unscoped <type> <max_hops|off>`
+- `filter multipart` / `filter multipart <on|off>` — MULTIPART must also pass the hop limits of the type it wraps
+- `filter key` — help; `filter key list`; `filter key clear`
+- `filter key add <hex> [secs]` / `filter key remove <hex>` — full-key rule for adverts (origin) and logins (sender)
+- `filter flow sweep` / `filter flow sweep <targets> <minutes>` / `filter flow sweep off` — cross-target login budget
+- `filter flow dead` / `filter flow dead <requests> <minutes>` / `filter flow dead off` — dead-target suppression
+- `filter discover` / `filter discover <max> <secs>` / `filter discover off` — this repeater's discovery replies
+- `filter channel scope` / `filter channel scope <channel> <regions>` / `filter channel scope <channel> off`
+- `filter channel only` / `filter channel only <channel,...>` / `filter channel only off` — channel allowlist
+- `filter advert time` / `filter advert time <on|off>` / `filter advert time <skew minutes>` — replayed and future-dated adverts
+
+**Parameters:**
+- `type`: `0`–`11`; `max_hops`: `0`–`64`, or `off` (same as `filter hops`)
+- `hex`: 8–64 hex digits (4–32 bytes) of a public key; the first 8 bytes are compared
+- `secs` (key): `0` (default) blocks; `1`–`65535` lets one packet per that many seconds through
+- `targets`: `0`–`16` different nodes per login key and window; `requests`: `0`–`255` unanswered requests; `0` = off; `minutes`: `1`–`1440`
+- `max`: `0`–`60` replies; `secs` (discover): `1`–`3600`
+- `channel`: `Public`, `#name`, or a watch-list label; `regions`: comma list of region names, `*` for unscoped, or `none`
+- `skew minutes`: `1`–`1440`, default 60
+
+**Defaults:** every policy off; sweep window 60 min, dead window 60 min, discover window 60 s, advert skew 60 min.
+
+**Example:**
+```text
+filter hops unscoped 00 1
+> Filter: OK
+filter key add 0bbd84b0 3600
+> Filter: OK
+filter flow dead
+> Filter: flow dead after 10 unanswered, 1 per 60 min, drops 2, dead 1
+filter channel scope #lt lt,vno
+> Filter: OK
+filter stats pq
+> PQ drops: unscoped 4, multipart 0, key 12, sweep 0, dead 2, discover 0, scope 0, only 0, replay 0, future 0
+```
+
+**Note:** Full-key rules, the login budget and dead targets are checked first, for flood and direct packets alike; a key rule beats the access list, while the login budget and dead targets spare saved access-list contacts. Unscoped hop limits, the multipart check, channel scope rules, the allowlist and the advert time check apply to floods only. Dead targets count replies (RESPONSE, PATH, TXT_MSG) only when they pass through this repeater. See `packet_filter_reference.md`, section PQ-mesh Policies.
 
 ---
 

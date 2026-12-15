@@ -50,7 +50,17 @@ ACL-contactpakketten zijn uitgezonderd (van de per-flow-limiter maar deels, zie 
   standaard req 3/60, conv 6/20, group 10/12, anon 4/150; flows met machine-timing vullen half zo snel bij)
 - `filter flow acl [1-16]` (burst-vermenigvuldiger voor pakketten van of naar opgeslagen ACL-contacten die geen gast zijn,
   standaard 4; logins matchen op de hele sleutel, de rest op de hash van 1 byte; `1` = geen uitzondering)
-- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
+- PQ-mesh-policies, standaard allemaal uit, opgeslagen in `/pq_prefs` (details: `docs/packet_filter_reference.md`, PQ-mesh Policies):
+  - `filter hops unscoped [<type> <max|off>]` (hoplimiet alleen voor floods zonder regio; met regio en direct volgen `filter hops`)
+  - `filter multipart [on|off]` (MULTIPART moet ook de hoplimieten van het ingepakte type halen)
+  - `filter key [list|clear|add <hex> [secs]|remove <hex>]` (regel op de volledige sleutel van adverts en logins; secs 0 = blokkeren)
+  - `filter flow sweep [<targets> <minuten>|off]` (een loginsleutel bereikt per venster hoogstens zoveel verschillende nodes)
+  - `filter flow dead [<requests> <minuten>|off]` (na zoveel onbeantwoorde verzoeken A→B gaat er één per venster door)
+  - `filter discover [<max> <secs>|off]` (beperkt de discovery-antwoorden van deze repeater)
+  - `filter channel scope [<kanaal> <regio's|*|none>|<kanaal> off]` (kanaal alleen in deze regio's doorsturen)
+  - `filter channel only [<kanaal,...>|off]` (allowlist: alleen deze kanalen worden doorgestuurd)
+  - `filter advert time [on|off|<skew minuten>]` (herhaalde en toekomstig gedateerde adverts droppen)
+- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow|key|pq`
   (`air` = geschatte bespaarde zendtijd)
 
 ### Pakkettypes
