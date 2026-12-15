@@ -289,7 +289,7 @@ Configuration and statistics are kept apart: `filter <setting>` shows and change
 - `filter dryrun` / `filter dryrun <on|off>` — count drops but keep forwarding, to size a setting before enforcing it
 - `filter types` — list the packet type IDs used by `hops`, `rate` and `count`
 
-**Note:** The filter is disabled by default. Direct-routed packets and packets involving known ACL contacts always bypass it. While dry-run is on the status line ends in `(dry-run)`.
+**Note:** The filter is disabled by default. Direct-routed packets bypass it, except for the per-flow limiter when `filter flow direct on` is set, and packets involving known ACL contacts are exempt. While dry-run is on the status line ends in `(dry-run)`.
 
 ---
 
@@ -324,6 +324,7 @@ filter
 - `filter stats age` — group texts dropped by the message age limit (`filter age <minutes>|off`)
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
+- `filter stats flow` — drops by the per-flow limiter per class, and the worst flows
 
 **Example:**
 ```text
@@ -423,6 +424,31 @@ filter stats hops
 - `dB`: `-30` to `20`, in quarter-dB steps (`-7`, `-7.5`, `-7.25`).
 
 **Note:** A flood heard below this SNR is not relayed. Direct-routed and priority packets are never affected. Drops are reported by `filter stats snr`.
+
+---
+
+### Per-flow limiting
+**Usage:**
+- `filter flow` — show the switches, the settings per class and how many flows are tracked
+- `filter flow <on|off>`
+- `filter flow direct <on|off>` — also limit direct-routed packets
+- `filter flow <class> <burst> <secs>`
+- `filter flow clear` — forget every tracked flow, keeping the settings
+
+**Parameters:**
+- `class`: `req` (REQ), `conv` (RESPONSE, TXT_MSG, PATH), `group` (GRP_TXT, GRP_DATA), `anon` (ANON_REQ)
+- `burst`: `0`–`255` packets that may pass back to back; `0` turns the class off
+- `secs`: `1`–`3600`, one more packet per this many seconds after the burst
+
+**Defaults:** off, direct off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`.
+
+**Example:**
+```text
+filter flow
+> Filter: flow on, direct on, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, 37/128 flows
+```
+
+**Note:** Each flow (REQ/RESPONSE/TXT/PATH: destination + source hash; group: channel hash + first relay; ANON_REQ: destination + sender key prefix) gets its own token bucket, checked before the per-type rate limit, so one flooder does not use up the budget everyone shares. A flow timed like a machine (6+ intervals, jitter under 15 %) refills at half the rate. Direct-routed packets are checked only with `filter flow direct on`. Drops are reported by `filter stats flow`.
 
 ---
 

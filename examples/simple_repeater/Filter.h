@@ -9,6 +9,7 @@
 #include "AdvertLimiter.h"
 #include "ChannelKey.h"
 #include "FilterStats.h"
+#include "FlowLimiter.h"
 #include "Limiter.h"
 #include "MessageAge.h"
 #include "MessageContent.h"
@@ -79,6 +80,14 @@ struct FilterPrefs {
   uint8_t watch_keylen[FILTER_WATCH_COUNT] = {};
   AllowRule allow_rules[FILTER_ALLOW_COUNT] = {};   // senders the sender/text rules let through
   int8_t snr_min = FILTER_SNR_OFF;                  // quarter dB; flood packets heard below are not relayed
+  // Per-flow limiter (FlowLimiter.h), appended in this order. load() puts the
+  // defaults back for a file that ends before any of them.
+  uint8_t flow_enabled = false;                     // per-flow buckets ahead of the per-type limiter
+  uint8_t flow_direct = false;                      // also on direct-routed packets (polling)
+  uint8_t flow_burst[FLOW_CLASS_COUNT] = { FLOW_DEFAULT_BURST[0], FLOW_DEFAULT_BURST[1],
+                                           FLOW_DEFAULT_BURST[2], FLOW_DEFAULT_BURST[3] };
+  uint16_t flow_secs[FLOW_CLASS_COUNT] = { FLOW_DEFAULT_SECS[0], FLOW_DEFAULT_SECS[1],
+                                           FLOW_DEFAULT_SECS[2], FLOW_DEFAULT_SECS[3] };
 };
 
 class Filter {
@@ -87,6 +96,7 @@ class Filter {
   FilterPrefs _prefs;
   Limiter _limiters[PAYLOAD_TYPE_COUNT];
   AdvertLimiter _advert;
+  FlowLimiter _flow;
   uint32_t _sender_last[FILTER_RULE_COUNT];   // throttle state per sender rule (millis, 0 = never)
   uint32_t _text_last[FILTER_RULE_COUNT];     // throttle state per text rule
   mesh::Radio *_radio;   // optional: airtime estimate for the saved-airtime stat
@@ -99,6 +109,18 @@ class Filter {
 
   // Consumes one slot of this payload type's rate budget; true when over it.
   bool overRateLimit(uint8_t type);
+
+  // Checks the packet's own flow bucket (when `filter flow on`) and counts a
+  // refusal; true when the packet is over its flow's rate.
+  bool overFlowLimit(const mesh::Packet *packet);
+
+  // Push the per-flow settings from _prefs into the limiter. Like
+  // initLimiters(), every path that replaces the prefs must end here.
+  void initFlow() {
+    for (uint8_t i = 0; i < FLOW_CLASS_COUNT; ++i) _flow.configure(i, _prefs.flow_burst[i], _prefs.flow_secs[i]);
+  }
+
+  void handleFlowCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
 
   // Rebuild the per-type rate limiters from _prefs. Every path that replaces
   // the prefs (defaults, reset, load) must end here, or the limiters keep
@@ -130,15 +152,18 @@ public:
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
+    initFlow();
   }
   void setRadio(mesh::Radio *radio) { _radio = radio; }
   void resetPrefs(void) {
     _prefs = FilterPrefs();
     _advert.setWindowHours(0);
     _advert.clear();
+    _flow.clear();
     memset(_sender_last, 0, sizeof(_sender_last));
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
+    initFlow();
   }
   void resetStats(void) { _cnt.reset(); }
   bool allowPacketForward(const mesh::Packet *packet);

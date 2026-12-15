@@ -8,8 +8,8 @@ en
 
 ## Packet filter
 
-`filter ...` (alleen repeater). Standaard **uit**. Direct-routed pakketten en
-ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_prefs`.
+`filter ...` (alleen repeater). Standaard **uit**. Direct-routed pakketten worden overgeslagen (behalve met `filter flow direct on`) en
+ACL-contactpakketten zijn uitgezonderd. De status wordt bewaard in `/filter_prefs`.
 
 - `filter`: status en totalen per reden
 - `filter help`
@@ -42,7 +42,12 @@ ACL-contactpakketten worden overgeslagen. De status wordt bewaard in `/filter_pr
 - `filter snr <dB>|off` (-30 tot 20; floods die zwakker binnenkomen niet doorsturen)
 - `filter age <minuten>|off` (1-10080; groepsberichten op Public en gevolgde kanalen die ouder zijn
   dan dit worden gedropt, volgens de klok van de repeater; doet niets zolang de klok niet is gezet)
-- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr`
+- `filter flow` (status) / `filter flow on|off` / `filter flow clear`: token buckets per flow vóór de
+  limiet per type, zodat één flooder het gedeelde budget niet opmaakt
+- `filter flow direct on|off` (ook direct-routed pakketten beperken, bv. pollen over een geleerde route)
+- `filter flow <req|conv|group|anon> <burst> <secs>` (burst 0-255, `0` = klasse uit; secs 1-3600;
+  standaard req 3/60, conv 6/20, group 10/12, anon 4/150; flows met machine-timing vullen half zo snel bij)
+- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
   (`air` = geschatte bespaarde zendtijd)
 
 ### Pakkettypes

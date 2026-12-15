@@ -22,7 +22,7 @@ time-on-air to a **saved airtime** counter.
 
 The filter is **disabled by default**.
 
-Direct-routed packets bypass the filter. Priority packets involving known ACL contacts are also exempt.
+Direct-routed packets bypass the filter, except for the per-flow limiter when `filter flow direct on` is set (see [Per-Flow Limiting](#per-flow-limiting)). Priority packets involving known ACL contacts are also exempt.
 
 Configuration and statistics are kept apart. Every `filter <setting>` command
 shows and changes a setting; every `filter stats <topic>` command reports what
@@ -57,6 +57,11 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter advert clear` | Forget every remembered advert origin |
 | `filter snr` | Current minimum SNR and its drops |
 | `filter snr <dB>` / `filter snr off` | Do not relay floods heard below this SNR (-30 to 20 dB; see [Minimum SNR](#minimum-snr)) |
+| `filter flow` | Per-flow limiter: switches, settings per class, table fill |
+| `filter flow on` / `filter flow off` | Enable or disable per-flow limiting (see [Per-Flow Limiting](#per-flow-limiting)) |
+| `filter flow direct on` / `filter flow direct off` | Also limit direct-routed packets (polling over a learned route) |
+| `filter flow <req\|conv\|group\|anon> <burst> <secs>` | Set a class: burst 0-255 (0 = class off), refill 1-3600 s |
+| `filter flow clear` | Forget every tracked flow |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
 | `filter sender list` | Sender rules, in evaluation order |
@@ -418,6 +423,91 @@ Default:
 
 ```text
 off
+```
+
+---
+
+# Per-Flow Limiting
+
+The per-type rate limits are one budget per payload type, shared by every
+sender. One source that floods requests or group messages uses that budget up,
+and from then on everyone else's packets of the same type are dropped too.
+
+The per-flow limiter gives each flow its own token bucket, checked **before**
+the per-type limit. A flooder is held back on its own, and the packets it
+loses never touch the shared budget.
+
+A flow is the nearest thing to a sender a repeater can see in the clear:
+
+| Class | Payload types | Flow |
+| ----- | ------------- | ---- |
+| `req` | REQ | destination hash + source hash |
+| `conv` | RESPONSE, TXT_MSG, PATH | destination hash + source hash |
+| `group` | GRP_TXT, GRP_DATA | channel hash + first relay in the flood path (`0hop` when heard from the sender) |
+| `anon` | ANON_REQ | destination hash + first 6 bytes of the claimed sender key |
+
+ACK, TRACE, ADVERT, CONTROL and MULTIPART are not tracked (adverts have the
+[per-origin window](#per-origin-advert-window)).
+
+```text
+filter flow on
+> Filter: OK
+filter flow
+> Filter: flow on, direct off, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, 0/128 flows
+```
+
+Each class has a **burst** (packets that may pass back to back) and a refill
+period in seconds (one more packet per period after that). A burst of `0`
+turns the class off:
+
+```text
+filter flow req 2 120
+> Filter: OK
+```
+
+Defaults:
+
+| Class | Burst | Period |
+| ----- | ----- | ------ |
+| `req` | 3 | 60 s |
+| `conv` | 6 | 20 s |
+| `group` | 10 | 12 s |
+| `anon` | 4 | 150 s |
+
+## Direct-routed packets
+
+Once a route is learned, polling a repeater for status or telemetry travels
+direct-routed and never floods, so no other check of the filter sees it. With
+
+```text
+filter flow direct on
+```
+
+the per-flow limiter also runs on direct-routed packets. Nothing else changes
+for them: hop limits, rate limits and the other checks still apply to floods
+only. `filter flow on` must be set as well.
+
+## Machine timing
+
+A flow whose packets arrive like clockwork (at least 6 intervals, with a
+jitter under 15 % of the mean interval) is treated as a machine: its refill
+period is doubled. Its burst is unchanged. People do not send on a timer.
+
+## Notes
+
+* The table holds 128 flows in RAM and forgets the least recently seen one
+  when full; flows that have had drops are kept four times longer.
+* `group` flows are keyed on the first relay, so everyone whose messages enter
+  the mesh through the same repeater shares a bucket further away. Keep the
+  `group` burst generous on busy channels.
+* Flow drops are not part of the `filter` summary line or `filter count`; see
+  `filter stats flow`.
+* Try new settings in [dry-run](#dry-run) first.
+
+Default:
+
+```text
+off (direct off)
 ```
 
 ---
@@ -878,7 +968,7 @@ detail that would not fit on the summary line.
 
 ```text
 filter stats
-> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr ]
+> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | flow ]
 ```
 
 An unknown topic returns that same list.
@@ -901,6 +991,7 @@ printing an empty table:
 | `filter stats age` | `> Filter: message age limit off`, when no limit is set |
 | `filter stats allow` | `None`, when no exception is set |
 | `filter stats snr` | `> Filter: min SNR off`, when no minimum is set |
+| `filter stats flow` | The settings line with every count at 0 and no flows listed |
 
 The counters live in RAM, so this is also what you see after a reboot or a
 `clear stats`.
@@ -989,6 +1080,21 @@ it is sized for (more still work; see [Per-Origin Advert Window](#per-origin-adv
 filter stats snr
 > Min SNR: -7.5dB, dropped 204
 ```
+
+### flow
+
+```text
+filter stats flow
+> Flow on, direct on, 37/128 flows. Drops req 412, conv 9, group 0, anon 31 (direct 398, machine 377)
+REQ 82>64 x377 19s M
+ANON 9F3A12>B4 x31 41s
+```
+
+Settings, drops per class, how many of those were direct-routed and how many
+came from a flow timed like a machine, then the worst flows: the flow as it
+appears on air (`REQ` source>destination, `CNV`, `GRP` channel@first relay,
+`ANON` sender key>destination), drops, mean interval, and `M` for a machine.
+The list ends in `..` when it does not fit.
 
 ### age
 
@@ -1169,7 +1275,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Filtering is disabled by default. You have to enable it.
 * In dry-run every drop is counted but nothing is dropped; the status line ends in `(dry-run)`.
 * Only forwarded packets are filtered.
-* Direct-routed packets always bypass the filter.
+* Direct-routed packets bypass the filter, except for the per-flow limiter when `filter flow direct on` is set.
 * Channel blocking only affects `GRP_TXT` packets.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.

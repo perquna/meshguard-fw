@@ -26,6 +26,9 @@
 // How many offenders `filter stats top` reports.
 #define FILTER_TOP_COUNT 8
 
+// Classes of the per-flow limiter (FlowLimiter.h): req, conv, group, anon.
+#define FILTER_FLOW_CLASS_COUNT 4
+
 static const uint8_t PAYLOAD_TYPE_COUNT = 0x0C;
 
 // Why validMessageContent() rejected a public-channel text.
@@ -75,6 +78,10 @@ struct Counters {
   uint32_t allow = 0;                                    // group texts an allow exception kept from the rules
   uint32_t allow_slot[FILTER_ALLOW_COUNT] = {};          // per allow exception
 
+  uint32_t flow[FILTER_FLOW_CLASS_COUNT] = {};           // drops by the per-flow limiter, per class
+  uint32_t flow_direct = 0;                              // of those, direct-routed
+  uint32_t flow_machine = 0;                             // of those, from a flow timed like a machine
+
   void reset() { *this = Counters(); }
 };
 
@@ -123,6 +130,12 @@ namespace FilterStat {
 
   inline void recordAdvert(Counters& c) {
     bump(c.advert);
+  }
+
+  inline void recordFlow(Counters& c, uint8_t cls, bool direct, bool machine) {
+    if (cls < FILTER_FLOW_CLASS_COUNT) bump(c.flow[cls]);
+    if (direct) bump(c.flow_direct);
+    if (machine) bump(c.flow_machine);
   }
 
   inline void recordPath(Counters& c, int slot) {
