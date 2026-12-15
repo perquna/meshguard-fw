@@ -1,4 +1,4 @@
-name: PQ-mesh build (RAK repeaters)
+name: PQ-mesh build (repeaters)
 
 # Builds the RAK repeater firmware and runs the native unit tests for every push
 # to a pqmesh/* branch, so each change has a flashable artifact. The upstream
@@ -64,7 +64,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [RAK_3401_repeater, RAK_4631_repeater]
+        target:
+          - RAK_3401_repeater
+          - RAK_4631_repeater
+          - Xiao_S3_repeater
+          - Xiao_S3_WIO_repeater
+          - Xiao_nrf52_repeater
+          - SenseCap_Solar_repeater
+          - Heltec_t096_repeater
+          - Heltec_v3_repeater
+          - heltec_v4_repeater
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-build-environment
