@@ -13,7 +13,19 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Each entry
 says what changed for someone running the repeater, which commands are new,
 and whether anything existing behaves differently.
 
-## [pq3] - unreleased
+## [pq3.1] - 2026-12-15
+
+Same firmware as pq3, built for more boards. No filter or command changes;
+a node on pq3 does not need this update.
+
+### Added
+
+- Repeater builds for Xiao S3, Xiao S3 WIO, Xiao nRF52840, SenseCAP Solar,
+  Heltec T096, Heltec V3 and Heltec V4, next to RAK 4631 and RAK 3401.
+  All fit comfortably: RAM use is 23–25 % on nRF52 and ESP32-S3 boards
+  (4 % on Heltec V4), flash at most 71 % (RAK 4631).
+
+## [pq3] - 2026-12-15
 
 Base: DMC `dmc-dev` at 0ecf6d4c (v1.19.0 plus the unreleased changes listed
 under DMC below). Requires pq2.

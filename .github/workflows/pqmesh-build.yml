@@ -1,6 +1,6 @@
 name: PQ-mesh build (repeaters)
 
-# Builds the RAK repeater firmware and runs the native unit tests for every push
+# Builds the repeater firmware and runs the native unit tests for every push
 # to a pqmesh/* branch, so each change has a flashable artifact. The upstream
 # DMC workflows build the full board matrix only on manual dispatch.
 #
