@@ -17,6 +17,7 @@ mesh::Packet packet(uint8_t route, uint8_t type, uint8_t hops = 0) {
   p.path_len = hops;   // 1-byte hashes
   for (int i = 0; i < hops; i++) p.path[i] = (uint8_t)(0xA0 + i);
   p.payload_len = 20;
+  if (route == ROUTE_TYPE_TRANSPORT_FLOOD) p.transport_codes[0] = 0x1234;   // a real region
   return p;
 }
 
@@ -84,6 +85,14 @@ TEST(PqUnscopedHops, OnlyUnscopedFloodsAreLimited) {
   EXPECT_TRUE(Pq::overUnscopedHops(p, &one, PAYLOAD_TYPE_REQ));
   EXPECT_FALSE(Pq::overUnscopedHops(p, &scoped, PAYLOAD_TYPE_REQ));
   EXPECT_FALSE(Pq::overUnscopedHops(p, &direct, PAYLOAD_TYPE_REQ));
+}
+
+TEST(PqUnscopedHops, TransportCodeZeroCountsAsUnscoped) {
+  PqPrefs p;
+  p.hops_unscoped[PAYLOAD_TYPE_REQ] = 1;
+  mesh::Packet zero_code = req(1, 2, ROUTE_TYPE_TRANSPORT_FLOOD, 2);
+  zero_code.transport_codes[0] = 0;
+  EXPECT_TRUE(Pq::overUnscopedHops(p, &zero_code, PAYLOAD_TYPE_REQ));
 }
 
 TEST(PqUnscopedHops, SameMeansNoExtraLimit) {

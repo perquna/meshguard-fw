@@ -10,6 +10,7 @@
 // behaves like before until a policy is switched on.
 
 #include <Packet.h>
+#include <helpers/RoutingPolicy.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -98,14 +99,15 @@ namespace Pq {
 
   inline void bump(uint32_t& c) { if (c != UINT32_MAX) c++; }
 
-  inline bool isScoped(const mesh::Packet* p) { return p->getRouteType() == ROUTE_TYPE_TRANSPORT_FLOOD; }
-  inline bool isUnscopedFlood(const mesh::Packet* p) { return p->getRouteType() == ROUTE_TYPE_FLOOD; }
+  // Unscoped as MeshCore counts it: a plain FLOOD, or a TRANSPORT_FLOOD with
+  // transport code 0, which regions treat the same way.
+  inline bool pqUnscopedFlood(const mesh::Packet* p) { return mesh::isUnscopedFlood(p); }
 
   // ---- unscoped hop limits --------------------------------------------------
 
   // True when an unscoped flood of `type` has made at least the hops allowed.
   inline bool overUnscopedHops(const PqPrefs& prefs, const mesh::Packet* p, uint8_t type) {
-    if (!isUnscopedFlood(p) || type >= PAYLOAD_TYPE_COUNT) return false;
+    if (!pqUnscopedFlood(p) || type >= PAYLOAD_TYPE_COUNT) return false;
     uint8_t max = prefs.hops_unscoped[type];
     return max != PQ_HOPS_SAME && p->getPathHashCount() >= max;
   }

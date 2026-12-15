@@ -580,9 +580,10 @@ filter stats pq
 
 ## Unscoped hop limits
 
-A second hop limit per packet type that applies only to **unscoped** floods
-(route type FLOOD, no region). Scoped floods (TRANSPORT_FLOOD) and direct
-packets keep the normal `filter hops` limit.
+A second hop limit per packet type that applies only to **unscoped** floods,
+as MeshCore counts them: route type FLOOD, or TRANSPORT_FLOOD with transport
+code 0. Scoped floods (a real region) and direct packets keep the normal
+`filter hops` limit.
 
 ```text
 filter hops unscoped 00 1

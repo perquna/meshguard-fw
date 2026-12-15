@@ -31,6 +31,7 @@ mesh::Packet make(uint8_t route, uint8_t type, uint8_t hops = 0) {
   memset(p.transport_codes, 0, sizeof(p.transport_codes));
   p.payload_len = 20;
   p._snr = 40;
+  if (route == ROUTE_TYPE_TRANSPORT_FLOOD) p.transport_codes[0] = 0x1234;   // a real region
   return p;
 }
 

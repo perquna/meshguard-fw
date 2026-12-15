@@ -98,7 +98,7 @@ bool Filter::pqFlood(const mesh::Packet* packet, uint8_t type) {
       }
     }
     const char* region = _region;
-    if (region == nullptr) region = Pq::isUnscopedFlood(packet) ? "*" : nullptr;
+    if (region == nullptr) region = Pq::pqUnscopedFlood(packet) ? "*" : nullptr;
     for (int i = 0; i < PQ_CHANNEL_RULES; i++) {
       if (_pq.channel_rules[i].name[0] == '\0') continue;
       if (!pqChannelIs(packet, _pq_rule_ch[i], _pq_rule_ok[i])) continue;

@@ -25,7 +25,8 @@ PQ-mesh settings live in their own file, `/pq_prefs`.
 ### Added
 - **Separate hop limits for unscoped floods:** `filter hops unscoped <type>
   <max|off>`, and `filter hops unscoped` to list them. Unscoped floods of that
-  type stop after `max` hops; scoped (transport-flood) and direct packets keep
+  type (FLOOD, or TRANSPORT_FLOOD with code 0) stop after `max` hops; scoped
+  floods with a real region and direct packets keep
   the normal `filter hops` limit. Use it to keep unscoped requests and logins
   local while scoped ones travel further.
 - **Full-key rules:** `filter key add <hex> [secs]`, `filter key remove
