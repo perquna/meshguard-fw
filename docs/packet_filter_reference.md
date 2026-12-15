@@ -599,16 +599,16 @@ filter path remove A1B2
 Two things to know:
 
 * A prefix is compared against one path entry at a time, aligned to the
-  packet's path hash size, on the bytes both have. `A1B2` is one 2-byte ID: on
-  2-byte traffic it matches an entry starting `A1B2`, never the two 1-byte
-  entries `A1` then `B2`. A prefix **longer** than the packet's hash size
-  matches an entry equal to its first bytes: `A1B2C3D4` drops 1-byte traffic
-  with entry `A1`, 2-byte traffic with `A1B2` and 3-byte traffic with `A1B2C3`.
-  The hash size is chosen by whoever sent the packet (most use 1 byte), so a
-  full repeater ID catches that repeater whatever the sender picked.
-* Short entries collide: on 1-byte traffic `A1B2` also drops every other
-  repeater whose ID starts with `A1`, because the packet holds nothing more.
-  A longer prefix only narrows the match on 2- and 3-byte traffic.
+  packet's path hash size (chosen by whoever sent the packet). `A1B2` is one
+  2-byte ID: it matches an entry starting `A1B2`, never the two 1-byte entries
+  `A1` then `B2`. A prefix **longer** than a 2- or 3-byte hash matches an entry
+  equal to its first bytes, so a full repeater ID (`A1B2C3D4`) catches that
+  repeater on 2-byte (`A1B2`) and 3-byte (`A1B2C3`) traffic.
+* A longer prefix is never cut down to a **1-byte** entry: one byte is shared
+  by about 1 in 256 repeaters, and a nearby one that happens to share it would
+  be blocked too. To block 1-byte traffic through a repeater, add its 2-digit
+  prefix (`A1`) as well, knowing it drops every repeater starting with `A1`;
+  or drop 1-byte traffic altogether with `filter hash 2`.
 
 Drops per prefix are reported by `filter stats path`.
 
@@ -631,7 +631,7 @@ filter text add <pattern> [secs] [prob]
 | Argument | Meaning |
 | -------- | ------- |
 | `name` | Sender name, exact and case-sensitive. End it with `*` for a prefix (`Bot*` matches `Bot1`, `BotXY`); a lone `*` matches every sender. Up to 15 characters. See also [Pattern syntax](#pattern-syntax). |
-| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. One word, no spaces. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
+| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. No literal spaces (the CLI splits at them): write `\s` for a space. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
 | `secs` | `0` (default) blocks. `1`–`65535` throttles: one matching message per that many seconds passes, the excess is dropped. |
 | `prob` | `1`–`100` (default `100`): the share of matches the rule decides. `50` drops half. `0` is rejected: remove the rule instead. |
 
@@ -674,14 +674,24 @@ Beyond the forms above, a sender name or text pattern can use:
 | `.{n,m}` | Any characters, counted (a `.` without a count is a plain dot) | `^BEACON.{0,6}#` |
 | `a\|b` | Either alternative; each one follows the sender/text rules on its own | `^ping$\|^test$` |
 | `$` at the end | Text must end here (text rules) | `!!!$` |
+| `\s` | One whitespace character (space, tab, line break); also inside a set. The CLI splits commands on spaces, so this is the only way to match a space | `koop\snu`, `.{0,64}\s` (sender ending in a space) |
 | `\c` | The character `c` literally (a `\` at the very end is a plain backslash) | `5\$`, `Bob\*` |
 
 A pattern without `[`, `{`, `|`, `\` or `$` is matched exactly as before.
 Matching is byte by byte, so a set holds plain ASCII characters, not
-multi-byte emoji. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
+multi-byte emoji. Before `\s` existed, `\s` meant a plain `s`; a rule
+written that way now matches whitespace instead. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
 with `> Filter: error bad <pattern> syntax`. The matcher works within a fixed
 step budget, so no pattern can stall the repeater: one that runs out counts
 as *no match* and the message is forwarded.
+
+Names that end in a space look like an existing name and are a common way to
+impersonate someone. To drop them, and the replies that mention them:
+
+```text
+filter sender add .{0,64}\s          # sender name ends in whitespace
+filter text add @\[.{1,32}\s\]      # a mention like @[Name ] ...
+```
 
 ## Allow exceptions
 
@@ -1356,7 +1366,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Channel blocking only affects `GRP_TXT` packets.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.
-* Path prefixes are matched against one path entry at a time, on the bytes both have; a prefix longer than the packet's hash size matches an entry equal to its first bytes.
+* Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
 * The message age limit reads the same channels and trusts the repeater's clock; it is inactive while that clock is not set.
