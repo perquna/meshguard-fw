@@ -9,7 +9,7 @@ und
 ## Packet-Filter
 
 `filter ...` (nur Repeater). Standardmäßig **aus**. Direkt geroutete Pakete werden übersprungen (außer mit `filter flow direct on`) und
-ACL-Kontaktpakete sind ausgenommen. Der Zustand wird in `/filter_prefs` gespeichert.
+ACL-Kontaktpakete sind ausgenommen (vom Per-Flow-Limiter nur teilweise, siehe `filter flow acl`). Der Zustand wird in `/filter_prefs` gespeichert.
 
 - `filter`: Status und Summen je Grund
 - `filter help`
@@ -47,6 +47,8 @@ ACL-Kontaktpakete sind ausgenommen. Der Zustand wird in `/filter_prefs` gespeich
 - `filter flow direct on|off` (auch direkt geroutete Pakete begrenzen, z. B. Polling über eine gelernte Route)
 - `filter flow <req|conv|group|anon> <burst> <secs>` (Burst 0-255, `0` = Klasse aus; Sekunden 1-3600;
   Standard req 3/60, conv 6/20, group 10/12, anon 4/150; Flows mit Maschinen-Timing füllen halb so schnell nach)
+- `filter flow acl [1-16]` (Burst-Multiplikator für Pakete von oder an gespeicherte ACL-Kontakte, die keine Gäste sind,
+  Standard 4; Logins zählen über den ganzen Schlüssel, der Rest über den 1-Byte-Hash; `1` = keine Sonderbehandlung)
 - `filter stats <topic>` mit topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
   (`air` = geschätzte eingesparte Sendezeit)
 

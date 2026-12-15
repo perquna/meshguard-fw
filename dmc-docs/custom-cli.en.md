@@ -8,7 +8,7 @@ and
 ## Packet filter
 
 `filter ...` (repeater only). **Off** by default. Direct-routed packets bypass it (except `filter flow direct on`) and ACL-contact
-packets are exempt. State is persisted to `/filter_prefs`.
+packets are exempt (from the per-flow limiter only partly, see `filter flow acl`). State is persisted to `/filter_prefs`.
 
 - `filter`: status and per-reason totals
 - `filter help`
@@ -45,6 +45,8 @@ packets are exempt. State is persisted to `/filter_prefs`.
 - `filter flow direct on|off` (also limit direct-routed packets, e.g. polling over a learned route)
 - `filter flow <req|conv|group|anon> <burst> <secs>` (burst 0-255, `0` = class off; secs 1-3600;
   defaults req 3/60, conv 6/20, group 10/12, anon 4/150; machine-timed flows refill at half the rate)
+- `filter flow acl [1-16]` (burst multiplier for packets to or from saved, non-guest ACL contacts, default 4;
+  logins match on the whole key, the rest on the 1-byte hash; `1` = no special treatment)
 - `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
   (`air` = estimated airtime saved)
 

@@ -22,7 +22,7 @@ time-on-air to a **saved airtime** counter.
 
 The filter is **disabled by default**.
 
-Direct-routed packets bypass the filter, except for the per-flow limiter when `filter flow direct on` is set (see [Per-Flow Limiting](#per-flow-limiting)). Priority packets involving known ACL contacts are also exempt.
+Direct-routed packets bypass the filter, except for the per-flow limiter when `filter flow direct on` is set (see [Per-Flow Limiting](#per-flow-limiting)). Priority packets involving known ACL contacts are also exempt, except from the per-flow limiter, which gives the access list a wider burst instead (see [Access list](#access-list)).
 
 Configuration and statistics are kept apart. Every `filter <setting>` command
 shows and changes a setting; every `filter stats <topic>` command reports what
@@ -62,6 +62,8 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter flow direct on` / `filter flow direct off` | Also limit direct-routed packets (polling over a learned route) |
 | `filter flow <req\|conv\|group\|anon> <burst> <secs>` | Set a class: burst 0-255 (0 = class off), refill 1-3600 s |
 | `filter flow clear` | Forget every tracked flow |
+| `filter flow acl` | Burst multiplier for the access list, and its drops |
+| `filter flow acl <1-16>` | Set the multiplier (see [Access list](#access-list)) |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
 | `filter sender list` | Sender rules, in evaluation order |
@@ -486,6 +488,49 @@ filter flow direct on
 the per-flow limiter also runs on direct-routed packets. Nothing else changes
 for them: hop limits, rate limits and the other checks still apply to floods
 only. `filter flow on` must be set as well.
+
+## Access list
+
+Packets to or from a contact on the repeater's access list get the class burst
+**times a multiplier** (default 4), so an admin session relayed through this
+repeater has room. The refill period stays the same as everyone else's.
+
+```text
+filter flow acl
+> Filter: flow acl x4, trusted drops 0
+filter flow acl 8
+> Filter: OK
+```
+
+The value is 1 to 16; `1` gives the access list no more room than anyone else.
+`trusted drops` counts the flow drops of access-list packets (it is cleared
+with the other statistics).
+
+Which contacts count: saved access-list entries with the Read only, Read /
+write or Admin role. Guests, and sessions logged in with the guest or
+read-only password, do not.
+
+How a packet is matched:
+
+| Payload | Match |
+| ------- | ----- |
+| ANON_REQ (login) | the whole 32-byte sender key in the packet |
+| REQ, RESPONSE, TXT_MSG, PATH | the 1-byte source or destination hash |
+| GRP_TXT, GRP_DATA | never (no sender in the clear) |
+
+The 1-byte match is easy to copy from the air, and a relay cannot check a
+login's claimed key, so the access list gets a wider bucket, **not a free
+pass**: a sender that imitates an admin is still capped at the multiplied
+burst and the normal rate. This holds for flood packets too: the access list
+still skips every other check of the filter, as before, but no longer the
+per-flow limiter.
+
+A login addressed to this repeater itself is handled before the filter runs,
+so it is never limited here; the limit applies to traffic this repeater
+relays.
+
+A very large burst x multiplier x period is capped at about 12 days of
+tolerance.
 
 ## Machine timing
 
@@ -1216,6 +1261,38 @@ filter hops 04 8
 ```
 
 Take into account that `filter hash 2` will block (not forward) all "legacy" packets that are not using multibyte paths.
+
+## MeshGuard Repeater (anti-flood baseline)
+
+The setup MeshGuard runs in production (first on E5, December 2026): stop
+third-party data traffic, limit each flow on its own, including polling over
+learned routes, and cap advert loops from bootlooping nodes.
+
+```text
+filter on
+filter flow on
+filter flow direct on
+filter hops 06 0
+filter advert 40
+filter malformed on
+filter age 60
+```
+
+Everything else stays at its default, including the flow limits
+(`req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`) and
+`filter flow acl 4`.
+
+* `filter hops 06 0` stops relaying GRP_DATA (third-party app data) beyond the
+  sender's neighbours.
+* `filter advert 40` relays each node's advert at most once per 40 h. Keep the
+  window below the flood advert interval of the repeaters around you, or their
+  regular adverts are held back too.
+* Save your own companion in the repeater's access list as Admin, so admin
+  sessions relayed through it get the wider flow burst (see
+  [Access list](#access-list)).
+* On a new repeater, start with `filter dryrun on` for a few days, check
+  `filter stats flow` and `filter stats advert`, then `filter dryrun off` and
+  `clear stats`.
 
 ## Blocking a Noisy Channel
 

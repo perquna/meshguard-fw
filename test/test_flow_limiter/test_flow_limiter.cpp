@@ -334,6 +334,162 @@ TEST(FlowTable, TopListsOffendersByDrops) {
   EXPECT_EQ(2, top[1]->drops);
 }
 
+// ---- trusted senders (the repeater's access list) ---------------------------
+
+namespace {
+
+mesh::Packet anon(uint8_t dst, const uint8_t* key, uint8_t route = ROUTE_TYPE_FLOOD) {
+  mesh::Packet p = packet(route, PAYLOAD_TYPE_ANON_REQ);
+  p.payload[0] = dst;
+  memcpy(&p.payload[1], key, PUB_KEY_SIZE);
+  p.payload_len = 1 + PUB_KEY_SIZE + 18;
+  return p;
+}
+
+struct Keys {
+  uint8_t admin[PUB_KEY_SIZE];
+  uint8_t other[PUB_KEY_SIZE];
+  const uint8_t* list[2];
+  Keys() {
+    for (int i = 0; i < PUB_KEY_SIZE; i++) {
+      admin[i] = (uint8_t)(0x82 + i);
+      other[i] = (uint8_t)(0x10 + i);
+    }
+    list[0] = admin;
+    list[1] = other;
+  }
+};
+
+// Sends `n` packets with irregular gaps (a person, not a timer) and returns
+// how many passed; `trusted` as the filter would pass it.
+int sendIrregular(FlowLimiter& lim, const mesh::Packet& p, int n, bool trusted, uint32_t* now,
+                  uint32_t short_ms = 100, uint32_t long_ms = 250) {
+  int passed = 0;
+  for (int i = 0; i < n; i++) {
+    if (lim.check(&p, *now, trusted).allowed) passed++;
+    *now += (i & 1) ? long_ms : short_ms;
+  }
+  return passed;
+}
+
+}  // namespace
+
+TEST(FlowTrust, AnonRequestIsTrustedOnlyOnTheWholeKey) {
+  Keys k;
+  mesh::Packet real = anon(0x64, k.admin);
+  EXPECT_TRUE(FlowLimiter::isTrusted(&real, k.list, 2));
+
+  uint8_t spoof[PUB_KEY_SIZE];
+  memcpy(spoof, k.admin, sizeof(spoof));
+  spoof[31] ^= 0x01;   // same first byte and prefix, different key
+  mesh::Packet fake = anon(0x64, spoof);
+  EXPECT_FALSE(FlowLimiter::isTrusted(&fake, k.list, 2));
+}
+
+TEST(FlowTrust, RequestsAndConversationMatchOnTheSourceOrDestinationByte) {
+  Keys k;
+  mesh::Packet from_admin = req(0x64, 0x82);
+  mesh::Packet to_admin = req(0x82, 0x64);
+  mesh::Packet stranger = req(0x64, 0x33);
+  EXPECT_TRUE(FlowLimiter::isTrusted(&from_admin, k.list, 2));
+  EXPECT_TRUE(FlowLimiter::isTrusted(&to_admin, k.list, 2));
+  EXPECT_FALSE(FlowLimiter::isTrusted(&stranger, k.list, 2));
+
+  mesh::Packet txt = packet(ROUTE_TYPE_DIRECT, PAYLOAD_TYPE_TXT_MSG);
+  txt.payload[0] = 0x64;
+  txt.payload[1] = 0x10;
+  EXPECT_TRUE(FlowLimiter::isTrusted(&txt, k.list, 2));
+}
+
+TEST(FlowTrust, GroupTrafficAndEmptyListsAreNeverTrusted) {
+  Keys k;
+  mesh::Packet g = group(0x82, 1, 0x82);
+  EXPECT_FALSE(FlowLimiter::isTrusted(&g, k.list, 2));
+  mesh::Packet r = req(0x64, 0x82);
+  EXPECT_FALSE(FlowLimiter::isTrusted(&r, k.list, 0));
+}
+
+TEST(FlowTrust, TooShortAnonRequestIsNotTrusted) {
+  Keys k;
+  mesh::Packet p = anon(0x64, k.admin);
+  p.payload_len = PUB_KEY_SIZE;   // one byte short of the whole key
+  EXPECT_FALSE(FlowLimiter::isTrusted(&p, k.list, 2));
+}
+
+TEST(FlowTrust, DefaultMultiplierIsFour) {
+  FlowLimiter lim;
+  EXPECT_EQ(FLOW_TRUST_DEFAULT, lim.trust());
+  EXPECT_EQ(4, FLOW_TRUST_DEFAULT);
+}
+
+TEST(FlowTrust, TrustedPacketsGetAWiderBurstButTheSameRate) {
+  FlowLimiter lim;   // req: burst 3, 1 per 60 s
+  uint32_t now = 1000;
+  mesh::Packet p = req(0x64, 0x82);
+  EXPECT_EQ(12, sendIrregular(lim, p, 20, true, &now)) << "3 x 4";
+
+  // after the burst it refills at the normal rate: one more after 60 s
+  now += 60 * SEC;
+  EXPECT_TRUE(lim.check(&p, now, true).allowed);
+  EXPECT_FALSE(lim.check(&p, now + 100, true).allowed);
+}
+
+TEST(FlowTrust, UntrustedPacketsKeepTheNormalBurst) {
+  FlowLimiter lim;
+  uint32_t now = 1000;
+  EXPECT_EQ(3, sendIrregular(lim, req(0x64, 0x82), 20, false, &now));
+}
+
+TEST(FlowTrust, ResultReportsTrust) {
+  FlowLimiter lim;
+  mesh::Packet p = req(0x64, 0x82);
+  EXPECT_TRUE(lim.check(&p, 1000, true).trusted);
+  EXPECT_FALSE(lim.check(&p, 2000, false).trusted);
+}
+
+TEST(FlowTrust, MultiplierOneMeansNoSpecialTreatment) {
+  FlowLimiter lim;
+  lim.setTrust(1);
+  uint32_t now = 1000;
+  EXPECT_EQ(3, sendIrregular(lim, req(0x64, 0x82), 20, true, &now));
+}
+
+TEST(FlowTrust, MultiplierIsClampedToOneToSixteen) {
+  FlowLimiter lim;
+  lim.setTrust(0);
+  EXPECT_EQ(1, lim.trust());
+  lim.setTrust(200);
+  EXPECT_EQ(FLOW_TRUST_MAX, lim.trust());
+  EXPECT_EQ(16, FLOW_TRUST_MAX);
+}
+
+TEST(FlowTrust, LargestBurstTimesLargestMultiplierIsHonoured) {
+  FlowLimiter lim;
+  lim.configure(FLOW_REQ, 255, 200);   // 4079 x 200 s stays under the cap
+  lim.setTrust(16);
+  uint32_t now = 1000;
+  EXPECT_EQ(255 * 16, sendIrregular(lim, req(0x64, 0x82), 4200, true, &now, 10, 30));
+}
+
+TEST(FlowTrust, ToleranceIsCappedInsteadOfWrappingAround) {
+  // 4079 x 3600 s would not fit the 32-bit bucket: the burst is cut at ~12 days
+  // of tolerance rather than wrapping into "never limited"
+  FlowLimiter lim;
+  lim.configure(FLOW_REQ, 255, 3600);
+  lim.setTrust(16);
+  uint32_t now = 1000;
+  EXPECT_EQ(299, sendIrregular(lim, req(0x64, 0x82), 4200, true, &now, 10, 30));
+}
+
+TEST(FlowTrust, AClassThatIsOffStaysOffForTrustedPackets) {
+  FlowLimiter lim;
+  lim.configure(FLOW_REQ, 0, 60);
+  mesh::Packet p = req(0x64, 0x82);
+  FlowResult t = lim.check(&p, 1000, true);
+  EXPECT_FALSE(t.tracked);
+  EXPECT_TRUE(t.allowed);
+}
+
 // ---- formatting -------------------------------------------------------------
 
 TEST(FlowFormat, KeysReadAsTheyAppearOnAir) {

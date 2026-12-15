@@ -434,21 +434,26 @@ filter stats hops
 - `filter flow direct <on|off>` — also limit direct-routed packets
 - `filter flow <class> <burst> <secs>`
 - `filter flow clear` — forget every tracked flow, keeping the settings
+- `filter flow acl` — show the access-list burst multiplier and its drops
+- `filter flow acl <mult>`
 
 **Parameters:**
 - `class`: `req` (REQ), `conv` (RESPONSE, TXT_MSG, PATH), `group` (GRP_TXT, GRP_DATA), `anon` (ANON_REQ)
 - `burst`: `0`–`255` packets that may pass back to back; `0` turns the class off
 - `secs`: `1`–`3600`, one more packet per this many seconds after the burst
+- `mult`: `1`–`16`, burst multiplier for packets to or from the access list; `1` = no special treatment
 
-**Defaults:** off, direct off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`.
+**Defaults:** off, direct off; `req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`; `acl 4`.
 
 **Example:**
 ```text
 filter flow
 > Filter: flow on, direct on, req 3/60s, conv 6/20s, group 10/12s, anon 4/150s, 37/128 flows
+filter flow acl
+> Filter: flow acl x4, trusted drops 0
 ```
 
-**Note:** Each flow (REQ/RESPONSE/TXT/PATH: destination + source hash; group: channel hash + first relay; ANON_REQ: destination + sender key prefix) gets its own token bucket, checked before the per-type rate limit, so one flooder does not use up the budget everyone shares. A flow timed like a machine (6+ intervals, jitter under 15 %) refills at half the rate. Direct-routed packets are checked only with `filter flow direct on`. Drops are reported by `filter stats flow`.
+**Note:** Each flow (REQ/RESPONSE/TXT/PATH: destination + source hash; group: channel hash + first relay; ANON_REQ: destination + sender key prefix) gets its own token bucket, checked before the per-type rate limit, so one flooder does not use up the budget everyone shares. A flow timed like a machine (6+ intervals, jitter under 15 %) refills at half the rate. Direct-routed packets are checked only with `filter flow direct on`. Packets to or from a saved, non-guest access-list contact (login: whole sender key; REQ/RESPONSE/TXT/PATH: 1-byte source or destination hash) get the burst times `acl`, at the normal rate; this also applies to flood priority packets, which skip the other checks but not this one. Drops are reported by `filter stats flow`.
 
 ---
 
