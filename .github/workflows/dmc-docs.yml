@@ -27,6 +27,8 @@ jobs:
           path: site-dmc
   deploy:
     needs: build
+    # forks without GitHub Pages turned on build the site but skip publishing it
+    if: github.repository == 'Dutch-MeshCore/MeshCore' || vars.DMC_DOCS_PAGES == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages

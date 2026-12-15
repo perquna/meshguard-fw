@@ -25,6 +25,11 @@ a node on pq3 does not need this update.
   All fit comfortably: RAM use is 23–25 % on nRF52 and ESP32-S3 boards
   (4 % on Heltec V4), flash at most 71 % (RAK 4631).
 
+### Changed
+
+- The DMC docs site workflow skips publishing on forks without GitHub
+  Pages (set the repository variable `DMC_DOCS_PAGES=true` to publish).
+
 ## [pq3] - 2026-12-15
 
 Base: DMC `dmc-dev` at 0ecf6d4c (v1.19.0 plus the unreleased changes listed
