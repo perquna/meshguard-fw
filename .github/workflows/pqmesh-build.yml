@@ -6,8 +6,9 @@ name: PQ-mesh build (RAK repeaters)
 #
 # Every build ships RELEASE_NOTES.md: the PQMESH_CHANGELOG.md section of the
 # version in PQMESH_VERSION. A build fails if that section is missing.
-# Pushing a tag pqmesh-<version> (e.g. pqmesh-pq3) also creates a draft
-# GitHub release with the firmware and those notes.
+# A tag pqmesh-<version> (e.g. pqmesh-pq3) also releases it: pushed with git,
+# it creates a draft release; created by publishing a release in the GitHub
+# web page, it attaches the firmware and the notes to that release.
 
 on:
   push:
@@ -102,7 +103,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --repo "${GITHUB_REPOSITORY}" --draft \
-            --title "PQ-mesh ${{ needs.notes.outputs.version }} (DMC ${DMC_BASE_VERSION})" \
-            --notes-file dist/RELEASE_NOTES.md
+          # A release made in the GitHub web page (which creates the tag) gets
+          # the firmware and the notes attached; a pushed tag gets a new draft.
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+              --title "PQ-mesh ${{ needs.notes.outputs.version }} (DMC ${DMC_BASE_VERSION})" \
+              --notes-file dist/RELEASE_NOTES.md
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --repo "${GITHUB_REPOSITORY}" --draft \
+              --title "PQ-mesh ${{ needs.notes.outputs.version }} (DMC ${DMC_BASE_VERSION})" \
+              --notes-file dist/RELEASE_NOTES.md
+          fi
