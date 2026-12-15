@@ -14,6 +14,7 @@
 #include "MessageAge.h"
 #include "MessageContent.h"
 #include "PathBlock.h"
+#include "PqPolicy.h"
 #include "SenderRules.h"
 
 #define FILTER_PREFS_FILE    "/filter_prefs"
@@ -105,6 +106,37 @@ class Filter {
   Counters _cnt;
   uint32_t _rng_state;
 
+  // PQ-mesh policies (FilterPq.cpp, PqPolicy.h): their own prefs file and
+  // counters, all off by default.
+  PqPrefs _pq;
+  PqCounters _pqc;
+  Pq::LoginSweep _sweep;
+  Pq::DeadTargets _dead;
+  Pq::AdvertClock _aclock;
+  Pq::DiscoverGate _discover;
+  uint32_t _key_last[PQ_KEY_COUNT];
+  const char *_region = nullptr;   // the packet's region name, set per packet by MyMesh
+  mesh::GroupChannel _pq_rule_ch[PQ_CHANNEL_RULES];
+  uint8_t _pq_rule_ok[PQ_CHANNEL_RULES];
+  mesh::GroupChannel _pq_only_ch[PQ_CHANNEL_ONLY];
+  uint8_t _pq_only_ok[PQ_CHANNEL_ONLY];
+  bool _pq_stale = false;   // a watch-list change: resolve the channel rules again
+
+  bool pqTrusted(const mesh::Packet *packet);
+  bool pqEarly(const mesh::Packet *packet);
+  bool pqFlood(const mesh::Packet *packet, uint8_t type);
+  void pqRelayed(const mesh::Packet *packet, uint8_t type);
+  bool resolveChannelKey(const char *name, mesh::GroupChannel *gc) const;
+  void resolvePqChannels();
+  void resetPq();
+  void loadPq(FILESYSTEM *fs);
+  bool savePq(FILESYSTEM *fs) const;
+  bool handlePqCommand(FILESYSTEM *fs, const char **parts, int n, char *reply);
+  void formatUnscopedHops(char *reply) const;
+  void formatKeys(char *reply) const;
+  void formatScopes(char *reply) const;
+  void formatOnly(char *reply) const;
+
   // Every drop funnels through here so dry-run and the airtime estimate apply
   // to every reason alike. Returns the forwarding verdict.
   bool drop(const mesh::Packet *packet);
@@ -159,6 +191,7 @@ public:
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
     initFlow();
+    resetPq();
   }
   void setRadio(mesh::Radio *radio) { _radio = radio; }
   void resetPrefs(void) {
@@ -170,8 +203,17 @@ public:
     memset(_text_last, 0, sizeof(_text_last));
     initLimiters();
     initFlow();
+    resetPq();
   }
-  void resetStats(void) { _cnt.reset(); }
+  void resetStats(void) {
+    _cnt.reset();
+    _pqc = PqCounters();
+  }
+  // The region the packet about to be checked arrived in ("*" for an
+  // unscoped flood), or nullptr; MyMesh sets it just before allowPacketForward.
+  void setPacketRegion(const char *name) { _region = name; }
+  // False when the PQ discovery-reply limit holds this reply back.
+  bool allowDiscoverReply();
   bool allowPacketForward(const mesh::Packet *packet);
   bool hasPriority(const mesh::Packet *packet);
   static bool srcHash(const mesh::Packet *packet, uint8_t *out);

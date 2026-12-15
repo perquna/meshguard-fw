@@ -612,6 +612,7 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   }
 
   // additional filtering
+  _filter.setPacketRegion(recv_pkt_region ? recv_pkt_region->name : nullptr);   // PQ-mesh channel scope rules
   return _filter.allowPacketForward(packet);
 }
 
@@ -1158,6 +1159,7 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
   if (type == CTL_TYPE_NODE_DISCOVER_REQ && packet->payload_len >= 6
       && !_prefs.disable_fwd && discover_limiter.allow(rtc_clock.getCurrentTime())
       && !isHiddenNode()   // this node wishes to NOT be discoverable
+      && _filter.allowDiscoverReply()   // PQ-mesh: optional stricter reply limit
   ) {
     int i = 1;
     uint8_t  filter = packet->payload[i++];
