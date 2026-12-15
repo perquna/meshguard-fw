@@ -64,6 +64,16 @@ that setting actually dropped. See [Statistics](#statistics).
 | `filter flow clear` | Forget every tracked flow |
 | `filter flow acl` | Burst multiplier for the access list, and its drops |
 | `filter flow acl <1-16>` | Set the multiplier (see [Access list](#access-list)) |
+| `filter flow sweep` / `filter flow sweep <targets> <minutes>` / `off` | Cross-target login budget (see [Login sweeps](#login-sweeps)) |
+| `filter flow dead` / `filter flow dead <requests> <minutes>` / `off` | Dead-target suppression (see [Dead targets](#dead-targets)) |
+| `filter hops unscoped` / `filter hops unscoped <type> <max\|off>` | Hop limits for unscoped floods (see [Unscoped hop limits](#unscoped-hop-limits)) |
+| `filter multipart` / `filter multipart on\|off` | Hop limits of the wrapped type for MULTIPART (see [Multipart check](#multipart-check)) |
+| `filter key list` / `filter key add <hex> [secs]` / `filter key remove <hex>` / `filter key clear` | Full-key rules for adverts and logins (see [Full-key rules](#full-key-rules)) |
+| `filter discover` / `filter discover <max> <secs>` / `off` | Limit this repeater's discovery replies (see [Discovery replies](#discovery-replies)) |
+| `filter channel scope` / `filter channel scope <channel> <regions\|*\|none>` / `<channel> off` | Per-channel scope rules (see [Channel scope rules](#channel-scope-rules)) |
+| `filter channel only` / `filter channel only <channel,...>` / `off` | Channel allowlist (see [Channel allowlist](#channel-allowlist)) |
+| `filter advert time` / `filter advert time on\|off\|<skew minutes>` | Replayed and future-dated adverts (see [Advert time check](#advert-time-check)) |
+| `filter profile` / `filter profile apply` | Show or apply the recommended profile (see [Recommended profile](#recommended-profile)) |
 | `filter path list` | Blocked path prefixes |
 | `filter path add <hex>` / `filter path remove <hex>` | Block or unblock a path prefix |
 | `filter sender list` | Sender rules, in evaluation order |
@@ -83,7 +93,7 @@ The same list is available on the device:
 
 ```text
 filter help
-> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr]
+> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|flow|key|multipart|discover]
 ```
 
 Commands that change a setting reply `> Filter: OK` unless noted otherwise.
@@ -555,6 +565,229 @@ Default:
 off (direct off)
 ```
 
+# PQ-mesh Policies
+
+PQ-mesh adds the policies below to the DMC filter. **Every one is off by
+default**: a repeater behaves as before until you switch a policy on. Like the
+rest of the filter they only act while `filter on`, and in dry-run they count
+without dropping. They are stored in their own file, `/pq_prefs`.
+
+`filter stats pq` shows the drops of every policy in one line:
+
+```text
+filter stats pq
+> PQ drops: unscoped 0, multipart 0, key 0, sweep 0, dead 0, discover 0, scope 0, only 0, replay 0, future 0
+```
+
+## Recommended profile
+
+Release builds of PQ-mesh start a **fresh install** (no `/filter_prefs` and no
+`/pq_prefs` yet) with a recommended profile, so an owner can flash and run.
+A repeater that already has settings keeps them.
+
+```text
+filter profile
+> Profile: filter on, hops 00/01/07/08 12, 06 0, unscoped 00/07 2, flow on + direct, sweep 10/60, advert 40h, malformed on, age 60, multipart on
+filter profile apply
+> Filter: recommended profile applied
+```
+
+| Setting | Profile | Stock |
+| --- | --- | --- |
+| `filter` | on, not dry-run | off |
+| `filter hops` REQ, RESPONSE, ANON_REQ, PATH | 12 | 8 |
+| `filter hops` GRP_DATA | 0 | 8 |
+| `filter hops unscoped` REQ, ANON_REQ | 2 | same as `filter hops` |
+| `filter flow` / `flow direct` | on / on (default classes, `acl` 4) | off / off |
+| `filter flow sweep` | 10 targets per 60 min | off |
+| `filter advert` | 40 h | off |
+| `filter malformed` | on | off |
+| `filter age` | 60 min | off |
+| `filter multipart` | on | off |
+
+Everything else stays stock, including the shared per-type rate limits.
+`filter profile apply` replaces every filter setting with the profile (lists
+such as channel blocks, rules and the watch list are emptied); `filter reset` goes back to
+stock. Builds without `-DPQ_PROFILE=1` (and the unit tests) start stock.
+
+## Unscoped hop limits
+
+A second hop limit per packet type that applies only to **unscoped** floods,
+as MeshCore counts them: route type FLOOD, or TRANSPORT_FLOOD with transport
+code 0. Scoped floods (a real region) and direct packets keep the normal
+`filter hops` limit.
+
+```text
+filter hops unscoped 00 1
+filter hops unscoped 07 1
+filter hops unscoped
+> [UNSCOPED MAX_HOPS]
+00: 1 drops 0
+07: 1 drops 0
+```
+
+`filter hops unscoped <type> off` removes a limit. With `1`, an unscoped
+request or login is relayed only when this repeater hears it from its sender
+directly; with `0`, never. Typical use: keep unscoped requests and logins
+local while scoped ones travel further, where the per-flow limiter guards them.
+A region tag can be set by anyone, so it is not proof of anything; check
+what your users' apps send before using `0` or `1`.
+
+## Multipart check
+
+```text
+filter multipart on
+filter multipart
+> Filter: multipart check on, drops 0
+```
+
+A MULTIPART packet wraps another type (the low 4 bits of its first byte).
+With the check on, it must also pass the `filter hops` and
+`filter hops unscoped` limits of the wrapped type, so a wrapper cannot carry
+a blocked type (for example GRP_DATA with `filter hops 06 0`) past them.
+
+## Full-key rules
+
+Adverts carry their origin's full public key and logins (ANON_REQ) their
+sender's. A full-key rule matches one key exactly, by a prefix of 4 to 8 bytes
+(8 to 64 hex digits; only the first 8 bytes are compared).
+
+```text
+filter key add 0bbd84b0              -> block that key
+filter key add 0bbd84b0 3600         -> one packet per 3600 s
+filter key list
+> Keys 1/16
+0BBD84B0 1/3600s x12
+filter key remove 0bbd84b0
+filter key clear
+filter stats key
+```
+
+* Applies to flood and direct packets, before the access-list exemption, so a
+  rule beats the access list.
+* Other packet types carry at most one byte of their sender and are never
+  matched.
+* An advert's key is verified by its signature before it is relayed. A
+  login's key is only claimed: a sender can use another key, so a rule only
+  catches those that keep theirs.
+* Up to 16 rules. Several devices that share one key (a firmware default, for
+  example) are all caught by one rule.
+
+## Login sweeps
+
+```text
+filter flow sweep 10 60
+filter flow sweep
+> Filter: flow sweep 10 targets per 60 min, drops 0, keys 0
+```
+
+Counts, per login key, the **different nodes** it logs in to through this
+repeater. Within the window, logins to a node the key already used pass; a
+login to one more node beyond `targets` is dropped. This catches bots that log
+in to dozens of nodes, each time staying under the per-target flow limit.
+`targets` is 0-16 (0 = off) and `minutes` 1-1440. Access-list contacts are
+exempt. Logins only: requests carry one byte of their sender, too little to
+count by.
+
+## Dead targets
+
+```text
+filter flow dead 10 60
+filter flow dead
+> Filter: flow dead after 10 unanswered, 1 per 60 min, drops 0, dead 0
+```
+
+Tracks request and login flows A→B (by their 1-byte destination and source).
+Once the last `requests` requests from A to B saw **no reply** from B to A
+here, the flow counts as dead: one request per `minutes` still passes as a
+probe, the rest are dropped. Any RESPONSE, PATH or TXT_MSG from B to A clears
+the flow at once, and a flow quiet for 24 hours starts over. Access-list
+contacts are exempt.
+
+The repeater only sees replies that pass through it. When replies return by
+another route, a working flow can look dead; that is why the threshold should
+be generous (10 or more) and why the probe keeps flowing. Try it in dry-run
+and check the `dead` count first.
+
+## Discovery replies
+
+```text
+filter discover 1 60
+filter discover
+> Filter: discover replies 1 per 60s, held 0
+```
+
+Limits how many "who is near me" (node discovery) requests this repeater
+answers: at most `max` (1-60) replies per `secs` (1-3600), on top of
+MeshCore's own limit of 4 per 2 minutes. `filter discover off` (or a max of
+0) leaves MeshCore's limit alone. Useful where scripts send discovery requests
+in bursts and every repeater in range answers each one.
+
+## Channel scope rules
+
+```text
+filter channel scope #lt lt,vno
+filter channel scope Public lt,*
+filter channel scope #bots none
+filter channel scope
+> Scope rules, drops 0
+#lt: lt,vno
+Public: lt,*
+#bots: none
+filter channel scope #lt off
+```
+
+Group messages (text and data) on a channel with a rule are relayed only when
+the packet's region is in the list. `*` stands for unscoped floods; `none`
+relays nothing on that channel. Channels without a rule are not affected.
+
+* A channel is `Public`, a `#name`, or a label from the watch list, so a
+  private channel added with `filter watch add <label> <hex key>` can have a
+  rule too. Its key is never shown.
+* The channel is matched by its hash byte, then by the message MAC under its
+  key, as for channel blocking.
+* Up to 8 rules; a list is up to 31 characters.
+* Region names are not secret: anyone can tag a message with an allowed
+  region. A rule stops misconfigured apps and lazy spam, not a determined
+  sender.
+
+## Channel allowlist
+
+```text
+filter channel only Public,#lt,club
+> Filter: channel only on
+filter channel only
+> Channel only on, drops 0: Public,#lt,club
+filter channel only off
+```
+
+An incident mode: while on, group messages are relayed only on the listed
+channels (up to 8, the same names as for scope rules); every other channel is
+dropped. New channels people create are dropped too, so switch it off once
+the incident is over.
+
+## Advert time check
+
+```text
+filter advert time on
+filter advert time 120
+filter advert time
+> Filter: advert time check on, skew 120 min, replays 0, future 0
+```
+
+Remembers, per advert origin, the newest timestamp relayed. An advert whose
+timestamp is not newer is a **replay** (an old advert sent again) and is
+dropped; one dated more than the skew (default 60 min, 1-1440) ahead of this
+repeater's clock is **future-dated** and dropped too.
+
+* Origins whose clock is unset (timestamps before 2025) are never judged as
+  replays, so a node that reboots without a clock still gets through.
+* The future check needs this repeater's clock set; with an unset clock only
+  replays are judged.
+* The memory is in RAM, forgets an origin after 72 hours, and starts empty
+  after a reboot. It works next to the advert window (`filter advert
+  <hours>`), which limits how often an origin's adverts pass.
+
 ---
 
 # Blocked Path Prefixes
@@ -599,16 +832,16 @@ filter path remove A1B2
 Two things to know:
 
 * A prefix is compared against one path entry at a time, aligned to the
-  packet's path hash size, on the bytes both have. `A1B2` is one 2-byte ID: on
-  2-byte traffic it matches an entry starting `A1B2`, never the two 1-byte
-  entries `A1` then `B2`. A prefix **longer** than the packet's hash size
-  matches an entry equal to its first bytes: `A1B2C3D4` drops 1-byte traffic
-  with entry `A1`, 2-byte traffic with `A1B2` and 3-byte traffic with `A1B2C3`.
-  The hash size is chosen by whoever sent the packet (most use 1 byte), so a
-  full repeater ID catches that repeater whatever the sender picked.
-* Short entries collide: on 1-byte traffic `A1B2` also drops every other
-  repeater whose ID starts with `A1`, because the packet holds nothing more.
-  A longer prefix only narrows the match on 2- and 3-byte traffic.
+  packet's path hash size (chosen by whoever sent the packet). `A1B2` is one
+  2-byte ID: it matches an entry starting `A1B2`, never the two 1-byte entries
+  `A1` then `B2`. A prefix **longer** than a 2- or 3-byte hash matches an entry
+  equal to its first bytes, so a full repeater ID (`A1B2C3D4`) catches that
+  repeater on 2-byte (`A1B2`) and 3-byte (`A1B2C3`) traffic.
+* A longer prefix is never cut down to a **1-byte** entry: one byte is shared
+  by about 1 in 256 repeaters, and a nearby one that happens to share it would
+  be blocked too. To block 1-byte traffic through a repeater, add its 2-digit
+  prefix (`A1`) as well, knowing it drops every repeater starting with `A1`;
+  or drop 1-byte traffic altogether with `filter hash 2`.
 
 Drops per prefix are reported by `filter stats path`.
 
@@ -631,7 +864,7 @@ filter text add <pattern> [secs] [prob]
 | Argument | Meaning |
 | -------- | ------- |
 | `name` | Sender name, exact and case-sensitive. End it with `*` for a prefix (`Bot*` matches `Bot1`, `BotXY`); a lone `*` matches every sender. Up to 15 characters. See also [Pattern syntax](#pattern-syntax). |
-| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. One word, no spaces. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
+| `pattern` | Text to find anywhere in the message, case-sensitive. Start it with `^` to match only at the beginning, end it with `$` to match only at the end. No literal spaces (the CLI splits at them): write `\s` for a space. Up to 23 characters. See also [Pattern syntax](#pattern-syntax). |
 | `secs` | `0` (default) blocks. `1`–`65535` throttles: one matching message per that many seconds passes, the excess is dropped. |
 | `prob` | `1`–`100` (default `100`): the share of matches the rule decides. `50` drops half. `0` is rejected: remove the rule instead. |
 
@@ -674,14 +907,24 @@ Beyond the forms above, a sender name or text pattern can use:
 | `.{n,m}` | Any characters, counted (a `.` without a count is a plain dot) | `^BEACON.{0,6}#` |
 | `a\|b` | Either alternative; each one follows the sender/text rules on its own | `^ping$\|^test$` |
 | `$` at the end | Text must end here (text rules) | `!!!$` |
+| `\s` | One whitespace character (space, tab, line break); also inside a set. The CLI splits commands on spaces, so this is the only way to match a space | `koop\snu`, `.{0,64}\s` (sender ending in a space) |
 | `\c` | The character `c` literally (a `\` at the very end is a plain backslash) | `5\$`, `Bob\*` |
 
 A pattern without `[`, `{`, `|`, `\` or `$` is matched exactly as before.
 Matching is byte by byte, so a set holds plain ASCII characters, not
-multi-byte emoji. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
+multi-byte emoji. Before `\s` existed, `\s` meant a plain `s`; a rule
+written that way now matches whitespace instead. A pattern with broken syntax (`Bot[0-9`, `a{2`) is refused
 with `> Filter: error bad <pattern> syntax`. The matcher works within a fixed
 step budget, so no pattern can stall the repeater: one that runs out counts
 as *no match* and the message is forwarded.
+
+Names that end in a space look like an existing name and are a common way to
+impersonate someone. To drop them, and the replies that mention them:
+
+```text
+filter sender add .{0,64}\s          # sender name ends in whitespace
+filter text add @\[.{1,32}\s\]      # a mention like @[Name ] ...
+```
 
 ## Allow exceptions
 
@@ -1013,7 +1256,7 @@ detail that would not fit on the summary line.
 
 ```text
 filter stats
-> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | flow ]
+> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | flow | key | pq ]
 ```
 
 An unknown topic returns that same list.
@@ -1221,6 +1464,9 @@ The following settings persist across reboots:
 * Minimum SNR
 * Message age limit
 
+The PQ-mesh policies (see [PQ-mesh Policies](#pq-mesh-policies)) are stored
+separately in `/pq_prefs`; without that file every one of them is off.
+
 Files written by older firmware are shorter; the settings they do not contain
 load at their defaults. The advert origin cache is not persisted.
 
@@ -1262,11 +1508,11 @@ filter hops 04 8
 
 Take into account that `filter hash 2` will block (not forward) all "legacy" packets that are not using multibyte paths.
 
-## MeshGuard Repeater (anti-flood baseline)
+## PQ-mesh Repeater (anti-flood baseline)
 
-The setup MeshGuard runs in production (first on E5, December 2026): stop
-third-party data traffic, limit each flow on its own, including polling over
-learned routes, and cap advert loops from bootlooping nodes.
+A field-tested starting point: stop third-party data traffic, limit each flow
+on its own, including polling over learned routes, and cap advert loops from
+bootlooping nodes.
 
 ```text
 filter on
@@ -1280,7 +1526,9 @@ filter age 60
 
 Everything else stays at its default, including the flow limits
 (`req 3/60s`, `conv 6/20s`, `group 10/12s`, `anon 4/150s`) and
-`filter flow acl 4`.
+`filter flow acl 4`. PQ-mesh release builds apply a profile built on this
+baseline by themselves on a fresh install (see
+[Recommended profile](#recommended-profile)).
 
 * `filter hops 06 0` stops relaying GRP_DATA (third-party app data) beyond the
   sender's neighbours.
@@ -1293,6 +1541,17 @@ Everything else stays at its default, including the flow limits
 * On a new repeater, start with `filter dryrun on` for a few days, check
   `filter stats flow` and `filter stats advert`, then `filter dryrun off` and
   `clear stats`.
+
+Optional, against automated polling and sweeps (try each in dry-run and check
+`filter stats pq`):
+
+```text
+filter hops unscoped 00 1
+filter hops unscoped 07 1
+filter flow sweep 10 60
+filter flow dead 10 60
+filter advert time on
+```
 
 ## Blocking a Noisy Channel
 
@@ -1356,7 +1615,7 @@ Nothing is dropped while dry-run is on; the counters show what *would* be.
 * Channel blocking only affects `GRP_TXT` packets.
 * Malformed message validation only applies to `GRP_TXT` packets.
 * Rate limits are applied per packet type, not per sender. The advert window is the exception: it is per origin.
-* Path prefixes are matched against one path entry at a time, on the bytes both have; a prefix longer than the packet's hash size matches an entry equal to its first bytes.
+* Path prefixes are matched against one path entry at a time; a prefix longer than a 2- or 3-byte hash matches an entry equal to its first bytes, and is never cut down to a 1-byte entry.
 * Sender and text rules read only Public and watched channels (`#name` or private), only plain group texts, and match names as text, not verified identities.
 * The minimum SNR applies to every relayed flood; direct-routed and priority packets bypass it.
 * The message age limit reads the same channels and trusts the repeater's clock; it is inactive while that clock is not set.

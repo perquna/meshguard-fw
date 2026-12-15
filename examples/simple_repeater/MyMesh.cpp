@@ -612,6 +612,7 @@ bool MyMesh::allowPacketForward(const mesh::Packet *packet) {
   }
 
   // additional filtering
+  _filter.setPacketRegion(recv_pkt_region ? recv_pkt_region->name : nullptr);   // PQ-mesh channel scope rules
   return _filter.allowPacketForward(packet);
 }
 
@@ -1158,6 +1159,7 @@ void MyMesh::onControlDataRecv(mesh::Packet* packet) {
   if (type == CTL_TYPE_NODE_DISCOVER_REQ && packet->payload_len >= 6
       && !_prefs.disable_fwd && discover_limiter.allow(rtc_clock.getCurrentTime())
       && !isHiddenNode()   // this node wishes to NOT be discoverable
+      && _filter.allowDiscoverReply()   // PQ-mesh: optional stricter reply limit
   ) {
     int i = 1;
     uint8_t  filter = packet->payload[i++];
@@ -1290,8 +1292,8 @@ MyMesh::MyMesh(mesh::MainBoard &board, mesh::Radio &radio, mesh::MillisecondCloc
 
   // duty-cycle region gating defaults (feature is opt-in, off by default)
   _prefs.dc_gate_enabled = 0;
-  _prefs.dc_gate_threshold = 35;  // start gating above 35% true TX duty cycle
-  _prefs.dc_gate_hysteresis = 10; // recover below 25%
+  _prefs.dc_gate_threshold = 5;   // start gating above 5% true TX duty cycle (half the 10% EU sub-band budget)
+  _prefs.dc_gate_hysteresis = 2;  // recover below 3% (must stay below the threshold, or regions never re-open)
 
   // battery gate defaults (opt-in, off by default); thresholds suit a 1S Li-ion cell
   _prefs.bat_gate_enabled = 0;

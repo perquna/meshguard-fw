@@ -31,9 +31,10 @@ ACL-contactpakketten zijn uitgezonderd (van de per-flow-limiter maar deels, zie 
   via een repeater met dat ID-prefix kwam)
 - `filter sender add <naam> [secs] [prob]` / `remove` / `list` (max. 8; naam exact, `Bot*` = prefix;
   `secs` 0 = blokkeren, anders 1 bericht per `secs` doorlaten; `prob` 1-100 = aandeel dat de regel beslist)
-- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; substring, `^` = begin van het bericht)
+- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; substring, `^` = begin van het bericht, `\s` = spatie)
 - Afzender- en tekstpatronen kennen ook sets `[a-z]`, aantallen `{n,m}`, `.{n,m}`, alternatieven `a|b`, een
-  afsluitende `$` en `\`-escapes; een patroon zonder `[ { | \ $` werkt zoals voorheen
+  afsluitende `$`, `\s` voor een spatie/witruimte (bv. `.{0,64}\s` = naam eindigt op een spatie)
+  en `\`-escapes; een patroon zonder `[ { | \ $` werkt zoals voorheen
 - `filter watch add|remove|list <#naam>` (max. 4 kanalen die de regels mogen lezen, naast Public)
 - `filter watch add <naam> <hex-sleutel>` (privékanaal met zijn sleutel van 32/64 hex-tekens; de sleutel wordt nooit
   meer getoond)
@@ -49,7 +50,18 @@ ACL-contactpakketten zijn uitgezonderd (van de per-flow-limiter maar deels, zie 
   standaard req 3/60, conv 6/20, group 10/12, anon 4/150; flows met machine-timing vullen half zo snel bij)
 - `filter flow acl [1-16]` (burst-vermenigvuldiger voor pakketten van of naar opgeslagen ACL-contacten die geen gast zijn,
   standaard 4; logins matchen op de hele sleutel, de rest op de hash van 1 byte; `1` = geen uitzondering)
-- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
+- PQ-mesh-policies, standaard allemaal uit, opgeslagen in `/pq_prefs` (details: `docs/packet_filter_reference.md`, PQ-mesh Policies):
+  - `filter profile [apply]` (toon of pas het aanbevolen profiel toe; releasebuilds passen het toe bij een verse installatie)
+  - `filter hops unscoped [<type> <max|off>]` (hoplimiet alleen voor floods zonder regio; met regio en direct volgen `filter hops`)
+  - `filter multipart [on|off]` (MULTIPART moet ook de hoplimieten van het ingepakte type halen)
+  - `filter key [list|clear|add <hex> [secs]|remove <hex>]` (regel op de volledige sleutel van adverts en logins; secs 0 = blokkeren)
+  - `filter flow sweep [<targets> <minuten>|off]` (een loginsleutel bereikt per venster hoogstens zoveel verschillende nodes)
+  - `filter flow dead [<requests> <minuten>|off]` (na zoveel onbeantwoorde verzoeken A→B gaat er één per venster door)
+  - `filter discover [<max> <secs>|off]` (beperkt de discovery-antwoorden van deze repeater)
+  - `filter channel scope [<kanaal> <regio's|*|none>|<kanaal> off]` (kanaal alleen in deze regio's doorsturen)
+  - `filter channel only [<kanaal,...>|off]` (allowlist: alleen deze kanalen worden doorgestuurd)
+  - `filter advert time [on|off|<skew minuten>]` (herhaalde en toekomstig gedateerde adverts droppen)
+- `filter stats <topic>` met topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow|key|pq`
   (`air` = geschatte bespaarde zendtijd)
 
 ### Pakkettypes
@@ -76,7 +88,7 @@ directe berichten worden nooit gefilterd. Opgeslagen in `/cfilter.json`. Zie
 - `filter age <minuten>|off` (1-10080; groepsberichten ouder dan dit)
 - `filter path list|add|remove <hex>` (max. 8; adverts en groepsverkeer via die repeater)
 - `filter sender add <naam> [secs] [prob]` / `remove` / `list` (max. 8; `Bot*` = prefix)
-- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; `^` = begin van het bericht)
+- `filter text add <patroon> [secs] [prob]` / `remove` / `list` (max. 8; `^` = begin van het bericht, `\s` = spatie)
 - `filter stats malformed|age|path|sender|text`
 
 Met repeat aan worden malformed/age/path-berichten ook niet doorgestuurd; sender/text-regels
@@ -104,20 +116,25 @@ de regioconfiguratie weggeschreven. Draait vóór de packet filter, dus deze dro
 verschijnen niet in `filter stats`.
 
 - `set dc.gate <on|off>` / `get dc.gate` (`1`/`0` werkt ook)
-- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (standaard 35)
-- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (standaard 10)
+- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (standaard 5)
+- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (standaard 2, houd hem onder de drempel)
 - `get dc.gate.status` (bijv. `duty 41%, gate level 2/4`)
 
 De drempel, de hysterese en `duty` zijn de **echte TX-duty-cycle**: het deel van de
 kloktijd dat de repeater de afgelopen 60 seconden zond. Dat is iets anders dan de
 duty-cycle-limiet (`set dutycycle`): die geldt per uur, uit een zendtijdreserve die de
-repeater in pieken mag opmaken. Met `dutycycle 10` (360 seconden per uur) blijft normaal
-verkeer ruim onder 35%; een repeater die 35% van de tijd zendt, heeft de reserve in
-ongeveer 24 minuten op, en de gating grijpt eerder in. Op een 1%-subband is `10`-`15`
-een betere drempel.
+repeater in pieken mag opmaken. De standaard `5` is de helft van wat `dutycycle 10` (360
+seconden per uur) toestaat: floods tussen regio's worden afgeremd zodra de repeater meer dan
+ongeveer 3 seconden per minuut zendt, ruim voordat de reserve op raakt. Drukke hubs willen
+misschien tot `10`; op een 1%-subband `1`-`2`.
 
 Eerdere DMC-builds maten een percentage van het duty-cycle-budget (standaard 70). Die
-waarde wordt na de update niet overgenomen; de drempel begint dan op 35.
+waarde wordt na de update niet overgenomen; de drempel begint dan op 5. Nodes die de vorige standaard 35 al hebben opgeslagen,
+houden die tot je `set dc.gate.thresh 5` en `set dc.gate.hyst 2` geeft.
+
+**Kom je van een build van vóór 19 oktober 2026? Geef dan `set dc.gate.hyst 2`**, ook als je
+`dc.gate` pas later aanzet. Je opgeslagen hysterese (oude standaard 10) blijft bewaard, en met de
+nieuwe drempel van 5 zouden geblokkeerde regio's nooit meer opengaan. Nieuwe nodes hebben hier geen last van.
 
 ## Duty cycle
 

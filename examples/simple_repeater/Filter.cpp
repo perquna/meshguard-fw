@@ -6,9 +6,9 @@
 // close to the limit, so guard it at compile time rather than let a future
 // subcommand overflow it silently.
 static const char FILTER_HELP[] =
-    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|flow]";
+    "> filter [help|on|off|reset|dryrun|types|count|stats|hops|rate|channel|hash|malformed|advert|path|sender|text|watch|allow|age|snr|flow|key|multipart|discover]";
 static const char FILTER_STATS_HELP[] =
-    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | flow ]";
+    "> filter stats [ hops | rate | channel | hash | malformed | top | advert | path | air | sender | text | allow | age | snr | flow | key | pq ]";
 static const char FILTER_FLOW_HELP[] =
     "> filter flow [ on | off | clear | direct <on|off> | acl <1-16> | <req|conv|group|anon> <burst 0-255> <secs 1-3600> ]";
 static const char FILTER_PATH_HELP[] =
@@ -54,6 +54,10 @@ bool Filter::drop(const mesh::Packet* packet) {
 
 bool Filter::allowPacketForward(const mesh::Packet* packet) {
   if (!_prefs.filter_enabled) return true;
+
+  // PQ-mesh: full-key rules, the login budget and dead targets, flood and
+  // direct alike, ahead of the access-list exemption
+  if (pqEarly(packet)) return drop(packet);
 
   // Direct-routed packets skip every other check. Only the per-flow limiter
   // looks at them, and only when asked to: steady polling over a learned route
@@ -106,6 +110,11 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
       if (have_src) FilterStat::recordSrc(_cnt, src);
       return drop(packet);
     }
+    // PQ-mesh flood checks: unscoped hops, multipart, channel scope, advert clock
+    if (pqFlood(packet, type)) {
+      if (have_src) FilterStat::recordSrc(_cnt, src);
+      return drop(packet);
+    }
     // per-origin advert window, ahead of the per-type limiter so a repeat
     // advert never eats the budget of a legitimate one
     bool advert_window = type == PAYLOAD_TYPE_ADVERT && packet->payload_len >= ADVERT_KEY_LEN;
@@ -131,6 +140,7 @@ bool Filter::allowPacketForward(const mesh::Packet* packet) {
     // only an advert that is really relayed starts its origin's window; one
     // the rate limit dropped must not be held back for hours on top of that
     if (advert_window) _advert.record(packet->payload);
+    pqRelayed(packet, type);
   }
 
   // channels
@@ -399,6 +409,8 @@ void Filter::handleCommand(FILESYSTEM* fs, char* command, char* reply) {
   if (n <= 1) {
     FilterStat::formatSummary(reply, FILTER_REPLY_SIZE, _cnt, _prefs.filter_enabled, _prefs.dryrun);
   }
+
+  if (handlePqCommand(fs, parts, n, reply)) return;   // PQ-mesh commands (FilterPq.cpp)
 
   if (n == 2) {
     if (strcmp(parts[1], "help") == 0) {
@@ -1132,8 +1144,16 @@ bool Filter::load(FILESYSTEM* fs) {
   _rng_state ^= (_rtc->getCurrentTime() << 1) | 1u;
   // per-boot salt for the advert limiter's probes (it forgets every origin)
   _advert.setSalt(_rng_state ^ ((uint32_t)nextRandom() << 24) ^ ((uint32_t)nextRandom() << 8));
+  loadPq(fs);   // its own file, read whether or not the filter prefs exist
 
-  if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) return true;
+  if (fs == nullptr || !fs->exists(FILTER_PREFS_FILE)) {
+    // a fresh install: no settings of either kind yet
+    if (_fresh_profile && fs != nullptr && !fs->exists(PQ_PREFS_FILE)) {
+      applyProfile();
+      save(fs);
+    }
+    return true;
+  }
 
 #if defined(RP2040_PLATFORM)
   File file = fs->open(FILTER_PREFS_FILE, "r");
@@ -1262,6 +1282,7 @@ bool Filter::load(FILESYSTEM* fs) {
   if (_prefs.snr_min != FILTER_SNR_OFF) _prefs.snr_min = constrain(_prefs.snr_min, FILTER_SNR_MIN, FILTER_SNR_MAX);
 
   file.close();
+  resolvePqChannels();   // PQ channel rules may name watch-list labels
   return true;
 }
 
@@ -1281,5 +1302,5 @@ bool Filter::save(FILESYSTEM* fs) const {
 
   file.write(reinterpret_cast<const uint8_t*>(&_prefs), sizeof(_prefs));
   file.close();
-  return true;
+  return savePq(fs);
 }

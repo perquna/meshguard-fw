@@ -234,7 +234,7 @@ TEST(FlowTiming, ARegularPollerIsFlaggedAndSlowedDown) {
   lim.configure(FLOW_REQ, 3, 60);
   mesh::Packet p = req(0x64, 0x82);
   uint32_t now = 0;
-  // the 0x82 poller from the MeshGuard report: one request every 19 s
+  // the 0x82 poller from a monitoring report: one request every 19 s
   send(lim, p, 12, 19 * SEC, &now);
   FlowResult r = lim.check(&p, now);
   EXPECT_TRUE(r.machine);

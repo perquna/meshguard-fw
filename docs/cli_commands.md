@@ -325,6 +325,8 @@ filter
 - `filter stats allow` — per allow exception, the messages from senders it covers
 - `filter stats snr` — floods dropped by the minimum SNR
 - `filter stats flow` — drops by the per-flow limiter per class, and the worst flows
+- `filter stats key` — the full-key rules and their drops
+- `filter stats pq` — drops of every PQ-mesh policy in one line
 
 **Example:**
 ```text
@@ -457,6 +459,52 @@ filter flow acl
 
 ---
 
+### PQ-mesh policies
+All off by default; they act only while `filter on`, count without dropping in dry-run, and are stored in `/pq_prefs`.
+
+**Usage:**
+- `filter profile` — show the recommended profile; `filter profile apply` — replace every filter setting with it (release builds apply it on a fresh install)
+- `filter hops unscoped` — list the hop limits for unscoped floods
+- `filter hops unscoped <type> <max_hops|off>`
+- `filter multipart` / `filter multipart <on|off>` — MULTIPART must also pass the hop limits of the type it wraps
+- `filter key` — help; `filter key list`; `filter key clear`
+- `filter key add <hex> [secs]` / `filter key remove <hex>` — full-key rule for adverts (origin) and logins (sender)
+- `filter flow sweep` / `filter flow sweep <targets> <minutes>` / `filter flow sweep off` — cross-target login budget
+- `filter flow dead` / `filter flow dead <requests> <minutes>` / `filter flow dead off` — dead-target suppression
+- `filter discover` / `filter discover <max> <secs>` / `filter discover off` — this repeater's discovery replies
+- `filter channel scope` / `filter channel scope <channel> <regions>` / `filter channel scope <channel> off`
+- `filter channel only` / `filter channel only <channel,...>` / `filter channel only off` — channel allowlist
+- `filter advert time` / `filter advert time <on|off>` / `filter advert time <skew minutes>` — replayed and future-dated adverts
+
+**Parameters:**
+- `type`: `0`–`11`; `max_hops`: `0`–`64`, or `off` (same as `filter hops`)
+- `hex`: 8–64 hex digits (4–32 bytes) of a public key; the first 8 bytes are compared
+- `secs` (key): `0` (default) blocks; `1`–`65535` lets one packet per that many seconds through
+- `targets`: `0`–`16` different nodes per login key and window; `requests`: `0`–`255` unanswered requests; `0` = off; `minutes`: `1`–`1440`
+- `max`: `0`–`60` replies; `secs` (discover): `1`–`3600`
+- `channel`: `Public`, `#name`, or a watch-list label; `regions`: comma list of region names, `*` for unscoped, or `none`
+- `skew minutes`: `1`–`1440`, default 60
+
+**Defaults:** every policy off; sweep window 60 min, dead window 60 min, discover window 60 s, advert skew 60 min.
+
+**Example:**
+```text
+filter hops unscoped 00 1
+> Filter: OK
+filter key add 0bbd84b0 3600
+> Filter: OK
+filter flow dead
+> Filter: flow dead after 10 unanswered, 1 per 60 min, drops 2, dead 1
+filter channel scope #lt lt,vno
+> Filter: OK
+filter stats pq
+> PQ drops: unscoped 4, multipart 0, key 12, sweep 0, dead 2, discover 0, scope 0, only 0, replay 0, future 0
+```
+
+**Note:** Full-key rules, the login budget and dead targets are checked first, for flood and direct packets alike; a key rule beats the access list, while the login budget and dead targets spare saved access-list contacts. Unscoped hop limits, the multipart check, channel scope rules, the allowlist and the advert time check apply to floods only. Dead targets count replies (RESPONSE, PATH, TXT_MSG) only when they pass through this repeater. See `packet_filter_reference.md`, section PQ-mesh Policies.
+
+---
+
 ### Blocked path prefixes
 **Usage:**
 - `filter path list`
@@ -480,7 +528,7 @@ filter flow acl
 - `filter text remove <pattern>`
 
 **Parameters:**
-- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 15 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 23 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
+- `pattern`: Sender: exact name, `*` at the end for a prefix (up to 15 characters). Text: substring, `^` at the start or `$` at the end to anchor it (up to 23 characters). Both take the extended syntax (`a|b`, `[a-z]`, `{n,m}`, `\s` whitespace, `\` escapes); see [Pattern syntax](packet_filter_reference.md#pattern-syntax).
 - `secs` (optional): `0` (default) drops every match; otherwise one match per `secs` seconds passes (throttle), `0`–`65535`.
 - `prob` (optional): `1`–`100` (default `100`), the share of matches the rule decides.
 
@@ -1102,7 +1150,9 @@ config, so a `region save` or a reboot mid-event can never make a deny permanent
 - `get dc.gate.hyst`
 - `get dc.gate.status` — live TX duty cycle over the last 60 seconds, and current gate level (`level/max`)
 
-**Defaults:** off; threshold `35`; hysteresis `10` (so recovery begins below 25%).
+**Defaults:** off; threshold `5`; hysteresis `2` (so recovery begins below 3%).
+Keep the hysteresis below the threshold: at or above it, `threshold − hysteresis` is 0
+and gated regions never re-open.
 
 **What the percentage measures:**
 
@@ -1119,27 +1169,31 @@ repeater may transmit for 360 seconds per hour, and it may spend that reserve in
 bursts. A burst can push the 60-second duty cycle far above the limit; once the
 reserve runs low, TX pacing holds the repeater to the limit on its own.
 
-The default of `35` sits between the two. It is well above the 10% a repeater on
-the EU 869.4-869.65 MHz sub-band can sustain, so normal traffic does not trip it.
-A repeater transmitting 35% of the time, however, empties its 360-second reserve
-in about 24 minutes, and gating sheds inter-region floods before that happens.
-Suggested thresholds:
+The default of `5` is half of the 10% a repeater on the EU 869.4-869.65 MHz sub-band may
+sustain. Gating starts as soon as a repeater transmits more than about 3 seconds per
+minute, so inter-region floods are shed long before the 360-second reserve runs low and
+the local cluster keeps most of the budget. Busy hubs may trip it in normal bursts; raise
+the threshold there. Suggested thresholds:
 
-- 10% sub-band (`dutycycle auto` around 869.5 MHz): the default `35`.
-- 1% sub-band (36 seconds per hour): `10`-`15`, because a single minute at 35%
-  already uses more than half of the reserve.
+- 10% sub-band (`dutycycle auto` around 869.5 MHz): the default `5`, or up to `10` for busy hubs.
+- 1% sub-band (36 seconds per hour): `1`-`2`, with hysteresis `0`-`1`.
 - No duty-cycle limit (`dutycycle 100`, or `auto` outside 863-870 MHz): `35`-`50`,
   to protect channel capacity rather than a legal budget.
 
 > **Upgrading:** earlier DMC builds measured a percentage of the duty-cycle budget
 > used, with default `70`. That value is stored under a different key and is not
-> carried over: after upgrading, the threshold starts at the new default `35`.
-> Re-set it if you had tuned it.
+> carried over: after upgrading, the threshold starts at the new default `5`.
+> Re-set it if you had tuned it. Builds that already stored the previous default `35`
+> keep it; run `set dc.gate.thresh 5` and `set dc.gate.hyst 2` to move to the new default.
+>
+> **Coming from a build before 19 October 2026, run `set dc.gate.hyst 2`**, also if you only
+> turn `dc.gate` on later. Your stored hysteresis (old default `10`) is carried over, and with the
+> new threshold `5` gated regions would never re-open. New nodes are not affected.
 
 **Examples:**
 - `set dc.gate on` — turn gating on
 - `set dc.gate.thresh 50` — only start shedding once the repeater transmits half the time
-- `set dc.gate.hyst 15` — with threshold `35`, re-open regions once the duty cycle drops below 20%
+- `set dc.gate.hyst 1` — with threshold `5`, re-open regions once the duty cycle drops below 4%
 - `get dc.gate.status` — e.g. `> duty 41%, gate level 2/4`
 
 **Notes:**

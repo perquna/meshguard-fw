@@ -30,9 +30,9 @@ packets are exempt (from the per-flow limiter only partly, see `filter flow acl`
   that came through a repeater whose ID starts with it)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; exact name, `Bot*` = prefix;
   `secs` 0 = block, else pass one message per `secs`; `prob` 1-100 = share of matches the rule decides)
-- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message)
-- Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`
-  and `\` escapes; a pattern without `[ { | \ $` matches as before
+- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; substring, `^` = start of message, `\s` = space)
+- Sender and text patterns also take `[a-z]` sets, `{n,m}` counts, `.{n,m}`, `a|b` alternatives, a closing `$`,
+  `\s` for whitespace (e.g. `.{0,64}\s` = name ends in a space) and `\` escapes; a pattern without `[ { | \ $` matches as before
 - `filter watch add|remove|list <#name>` (up to 4 channels the rules may read, besides Public)
 - `filter watch add <name> <hex key>` (private channel by its 32/64 hex digit key; the key is never shown again)
 - `filter allow add|remove <sender> [channel]` / `list` (up to 8; sender skips the sender/text rules on
@@ -47,7 +47,18 @@ packets are exempt (from the per-flow limiter only partly, see `filter flow acl`
   defaults req 3/60, conv 6/20, group 10/12, anon 4/150; machine-timed flows refill at half the rate)
 - `filter flow acl [1-16]` (burst multiplier for packets to or from saved, non-guest ACL contacts, default 4;
   logins match on the whole key, the rest on the 1-byte hash; `1` = no special treatment)
-- `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow`
+- PQ-mesh policies, all off by default, stored in `/pq_prefs` (details: `docs/packet_filter_reference.md`, PQ-mesh Policies):
+  - `filter profile [apply]` (show or apply the recommended profile; release builds apply it on a fresh install)
+  - `filter hops unscoped [<type> <max|off>]` (hop limit for unscoped floods only; scoped and direct keep `filter hops`)
+  - `filter multipart [on|off]` (MULTIPART must also pass the hop limits of the type it wraps)
+  - `filter key [list|clear|add <hex> [secs]|remove <hex>]` (full-key rule for adverts and logins; secs 0 = block)
+  - `filter flow sweep [<targets> <minutes>|off]` (a login key may reach at most this many different nodes per window)
+  - `filter flow dead [<requests> <minutes>|off]` (after this many unanswered requests A→B, one per window passes)
+  - `filter discover [<max> <secs>|off]` (limit this repeater's discovery replies)
+  - `filter channel scope [<channel> <regions|*|none>|<channel> off]` (relay a channel only in these regions)
+  - `filter channel only [<channel,...>|off]` (allowlist: only these channels are relayed)
+  - `filter advert time [on|off|<skew minutes>]` (drop replayed and future-dated adverts)
+- `filter stats <topic>` where topic = `hops|rate|hash|channel|malformed|top|advert|path|air|sender|text|allow|age|snr|flow|key|pq`
   (`air` = estimated airtime saved)
 
 ### Packet types
@@ -74,7 +85,7 @@ messages are never filtered. Saved to `/cfilter.json`. See
 - `filter age <minutes>|off` (1-10080; group text older than this)
 - `filter path list|add|remove <hex>` (up to 8; adverts and group traffic relayed by that repeater)
 - `filter sender add <name> [secs] [prob]` / `remove` / `list` (up to 8; `Bot*` = prefix)
-- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; `^` = start of message)
+- `filter text add <pattern> [secs] [prob]` / `remove` / `list` (up to 8; `^` = start of message, `\s` = space)
 - `filter stats malformed|age|path|sender|text`
 
 With repeat enabled, malformed/age/path messages are not repeated either; sender/text rules only
@@ -101,20 +112,25 @@ transmitting a large share of the time. Transient: never written to the region c
 before the packet filter, so these drops do not appear in `filter stats`.
 
 - `set dc.gate <on|off>` / `get dc.gate` (`1`/`0` work too)
-- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (default 35)
-- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (default 10)
+- `set dc.gate.thresh <1-100>` / `get dc.gate.thresh` (default 5)
+- `set dc.gate.hyst <0-50>` / `get dc.gate.hyst` (default 2, keep it below the threshold)
 - `get dc.gate.status` (e.g. `duty 41%, gate level 2/4`)
 
 The threshold, hysteresis and `duty` are the **true TX duty cycle**: the share of
 wall-clock time the repeater spent transmitting over the last 60 seconds. That is not the
 duty-cycle limit (`set dutycycle`): the limit applies per hour, from an airtime reserve the
-repeater may spend in bursts. With `dutycycle 10` (360 seconds per hour) normal traffic
-stays well below 35%; a repeater transmitting 35% of the time empties the reserve in about
-24 minutes, and gating steps in before that. On a 1% sub-band, `10`-`15` is a better
-threshold.
+repeater may spend in bursts. The default `5` is half of what `dutycycle 10` (360 seconds
+per hour) allows: inter-region floods are shed once the repeater transmits more than about
+3 seconds per minute, long before the reserve runs low. Busy hubs may want up to `10`; on
+a 1% sub-band use `1`-`2`.
 
 Earlier DMC builds measured a percentage of the duty-cycle budget (default 70). That value
-is not carried over by the update; the threshold then starts at 35.
+is not carried over by the update; the threshold then starts at 5. Nodes that stored the previous default 35 keep it
+until you run `set dc.gate.thresh 5` and `set dc.gate.hyst 2`.
+
+**Coming from a build before 19 October 2026? Run `set dc.gate.hyst 2`**, also if you only turn
+`dc.gate` on later. Your stored hysteresis (old default 10) is carried over, and with the new
+threshold of 5 gated regions would never re-open. New nodes are not affected.
 
 ## Duty cycle
 
